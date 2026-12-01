@@ -202,7 +202,7 @@ export default function AppearanceMotion({ profileId }) {
               justifyContent: 'center',
               animation: motionState === 'listening' ? 'pulse 1.5s infinite' : motionState === 'thinking' ? 'spin 3s linear infinite' : motionState === 'speaking' ? 'pulse 0.8s infinite' : 'none',
             }}>
-              <img src={activeOrbImage} alt="Orbot Orb" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              <img src={activeOrbImage} alt="Orbot Orb" style={{ width: '100%', height: '100%', objectFit: 'contain', maskImage: 'radial-gradient(ellipse 38% 38% at center, rgba(0,0,0,.25) 0 48%, #000 78%)', WebkitMaskImage: 'radial-gradient(ellipse 38% 38% at center, rgba(0,0,0,.25) 0 48%, #000 78%)' }} />
             </div>
 
             <div className="text-xs text-muted mt-4" style={{ textTransform: 'capitalize' }}>
