@@ -104,12 +104,15 @@ async def upload_skin(profile_id: str, name: str, file: UploadFile = File(...), 
     content = await file.read(4 * 1024 * 1024 + 1)
     if len(content) > 4 * 1024 * 1024:
         raise HTTPException(413, detail="Skin too large")
-    if file.content_type not in {"image/png", "image/jpeg", "image/webp"}:
+    supported_types = {"image/png", "image/jpeg", "image/webp"}
+    suffix_types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+    content_type = file.content_type if file.content_type in supported_types else suffix_types.get(os.path.splitext(file.filename or "")[1].lower())
+    if not content_type:
         raise HTTPException(415, detail="Only PNG, JPEG, and WebP skins are supported")
     skins_data = vault_client.read("skins", {})
-    skins_data[skin_id] = {"media_type": file.content_type, "base64": base64.b64encode(content).decode("ascii")}
+    skins_data[skin_id] = {"media_type": content_type, "base64": base64.b64encode(content).decode("ascii")}
     vault_client.write("skins", skins_data, "Owner uploaded skin retained in AIMS")
-    texture_url = f"data:{file.content_type};base64,{skins_data[skin_id]['base64']}"
+    texture_url = f"data:{content_type};base64,{skins_data[skin_id]['base64']}"
 
     skin = SkinConfig(
         id=skin_id,

@@ -99,10 +99,11 @@ export default function AppearanceMotion({ profileId }) {
   }
 
   async function uploadAndActivateSkin() {
-    if (!skinFile || !newSkinName.trim() || uploadingSkin) return;
+    if (!skinFile || uploadingSkin) return;
+    const requestedName = newSkinName.trim() || skinFile.name.replace(/\.[^.]+$/, '') || 'Uploaded ORBS skin';
     setUploadingSkin(true); setError(''); setDesktopError(''); setDesktopNotice('');
     try {
-      const created = await appearance.uploadSkin(profileId, newSkinName.trim(), skinFile);
+      const created = await appearance.uploadSkin(profileId, requestedName, skinFile);
       const fresh = await appearance.get(profileId);
       setConfig(fresh); setSkins(fresh.skins || []); setActiveSkinId(created.skin_id);
       const activation = await appearance.activateSkin(profileId, created.skin_id);
@@ -134,6 +135,9 @@ export default function AppearanceMotion({ profileId }) {
 
   const activeSkin = skins.find(s => s.id === activeSkinId) || skins[0];
   const activeOrbImage = (['cali-launch', 'cali-cybernetic', 'orbs-energy-core'].includes(activeSkin?.texture_url) || activeSkin?.id === 'orbot-red-blue' || activeSkin?.id === 'orbs-energy-core') ? caliOrbImage : (activeSkin?.texture_url || caliOrbImage);
+  const skinImage = skin => (skin.texture_url?.startsWith('data:') || skin.texture_url?.startsWith('http'))
+    ? skin.texture_url
+    : caliOrbImage;
 
   const motionStates = [
     { id: 'idle', label: 'Idle', desc: 'Waiting state' },
@@ -233,7 +237,9 @@ export default function AppearanceMotion({ profileId }) {
                     width: 40,
                     height: 40,
                     borderRadius: '50%',
-                    background: `radial-gradient(circle at 30% 30%, ${skin.base_color}, ${skin.secondary_color}88)`,
+                    backgroundImage: `url("${skinImage(skin)}")`,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
                     margin: '0 auto 8px',
                     boxShadow: `0 0 12px ${skin.lighting?.glow_color || skin.base_color}`,
                   }} />
@@ -259,9 +265,13 @@ export default function AppearanceMotion({ profileId }) {
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
-                onChange={event => setSkinFile(event.target.files?.[0] || null)}
+                onChange={event => {
+                  const selected = event.target.files?.[0] || null;
+                  setSkinFile(selected);
+                  if (selected && !newSkinName.trim()) setNewSkinName(selected.name.replace(/\.[^.]+$/, ''));
+                }}
               />
-              <button className="btn btn-secondary text-xs" disabled={!skinFile || !newSkinName.trim() || uploadingSkin} onClick={uploadAndActivateSkin}>
+              <button className="btn btn-secondary text-xs" disabled={!skinFile || uploadingSkin} onClick={uploadAndActivateSkin}>
                 <Upload size={12} /> {uploadingSkin ? 'Saving skin…' : 'Insert image and use everywhere'}
               </button>
               <span className="text-xs text-muted">One upload updates all three Orb surfaces through the shared AIMS presentation setting.</span>
