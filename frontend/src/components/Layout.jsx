@@ -1,14 +1,14 @@
 import React from 'react';
 import { 
   LayoutDashboard, Mic, Brain, Wrench, Palette, 
-  BarChart3, Activity, MessageSquare, User, Shield,
+  BarChart3, Activity, MessageSquare, Shield,
   Volume2, ChevronRight, Radio
 } from 'lucide-react';
 
 const navItems = [
   { id: 'docking', label: 'Orbot Docking Bay', icon: Radio },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'behavior', label: 'Behavior & Personality', icon: User },
+  { id: 'learning', label: 'Learning & Development', icon: Brain },
   { id: 'speech', label: 'Speech & Listening', icon: Volume2 },
   { id: 'intelligence', label: 'Intelligence & Models', icon: Brain },
   { id: 'tools', label: 'Tools & Permissions', icon: Wrench },

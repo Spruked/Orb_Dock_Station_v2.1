@@ -47,23 +47,3 @@ async def test_greeting(profile_id: str, owner=Depends(get_current_owner)):
         latency_ms=result["latency_ms"],
         tone_flags=[],
     )
-
-@router.post("/{profile_id}/test-tone", response_model=TryItLiveResult)
-async def test_tone(profile_id: str, owner=Depends(get_current_owner)):
-    p = profile_service.get_profile(profile_id)
-    if not p:
-        raise HTTPException(status_code=404, detail="Profile not found")
-
-    # Configuration rules only; do not claim an acoustic or semantic evaluation.
-    flags = []
-    if p.personality.conviction > 0.9:
-        flags.append("potentially_overbearing")
-    if p.personality.warmth < 0.3:
-        flags.append("sounds_flat")
-
-    return TryItLiveResult(
-        test_type="tone_check",
-        passed=len(flags) == 0,
-        notes="Configuration rule check only; no voice/tone model was evaluated." if not flags else f"Configuration flags: {', '.join(flags)}",
-        tone_flags=flags,
-    )

@@ -3,7 +3,7 @@ import { auth, beginMemorySession, endMemorySession, profiles, getCached, subscr
 import Layout from './components/Layout';
 import Overview from './panels/Overview';
 import SpeechListening from './panels/SpeechListening';
-import BehaviorPersonality from './panels/BehaviorPersonality';
+import LearningDevelopment from './panels/LearningDevelopment';
 import IntelligenceModels from './panels/IntelligenceModels';
 import ToolsPermissions from './panels/ToolsPermissions';
 import AppearanceMotion from './panels/AppearanceMotion';
@@ -96,7 +96,7 @@ export default function App() {
   const panels = {
     docking: <DockingBay />,
     overview: <Overview onSelectProfile={setProfileId} activeProfile={profileId} />,
-    behavior: <BehaviorPersonality profileId={profileId} />,
+    learning: <LearningDevelopment />,
     speech: <SpeechListening profileId={profileId} />,
     intelligence: <IntelligenceModels profileId={profileId} />,
     tools: <ToolsPermissions profileId={profileId} />,

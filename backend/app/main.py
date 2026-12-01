@@ -9,7 +9,7 @@ from app.models import OwnerLogin, TokenResponse
 from app.routers import memory
 from app.services.collection_capture import capture
 
-from app.routers import profiles, speech, voice_library, behavior, intelligence, tools, appearance, deployment, conversations, statistics, diagnostics, try_it_live, live_test, docking
+from app.routers import profiles, speech, voice_library, behavior, intelligence, tools, appearance, deployment, conversations, statistics, diagnostics, try_it_live, live_test, docking, learning
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -58,6 +58,7 @@ app.include_router(diagnostics.router)
 app.include_router(docking.router)
 app.include_router(live_test.router)
 app.include_router(try_it_live.router)
+app.include_router(learning.router)
 
 # Legacy simulated execution routes are not mounted in the native host.
 
@@ -76,7 +77,7 @@ async def root():
             "auth": "/auth/login",
             "profiles": "/profiles",
             "speech": "/speech/{profile_id}",
-            "behavior": "/behavior/{profile_id}",
+            "learning": "/learning/status",
             "intelligence": "/intelligence/{profile_id}",
             "tools": "/tools/{profile_id}",
             "appearance": "/appearance/{profile_id}",

@@ -122,6 +122,16 @@ export const behavior = {
   updateDirectives: (id, data) => api(`/behavior/${id}/directives`, { method: 'PATCH', body: JSON.stringify(data) }),
 };
 
+export const learning = {
+  status: () => api('/learning/status'),
+  events: (params = {}) => api(`/learning/events?${new URLSearchParams(params).toString()}`),
+  retrieve: (query, sessionId) => api(`/learning/retrieve?${new URLSearchParams({ query, session_id: sessionId || '' }).toString()}`),
+  maintenance: (idle = false) => api('/learning/maintenance', { method: 'POST', body: JSON.stringify({ idle }) }),
+  recovery: () => api('/learning/recovery', { method: 'POST', body: '{}' }),
+  correction: (data) => api('/learning/corrections', { method: 'POST', body: JSON.stringify(data) }),
+  ownerSetup: () => api('/learning/owner/setup', { method: 'POST', body: JSON.stringify({ approve_inculcation: true }) }),
+};
+
 export const intelligence = {
   get: (id) => api(`/intelligence/${id}`),
   update: (id, data) => api(`/intelligence/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
@@ -136,6 +146,7 @@ export const intelligence = {
 
 export const tools = {
   get: (id) => api(`/tools/${id}`),
+  inventory: (id) => api(`/tools/${id}/inventory`),
   update: (id, data) => api(`/tools/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
 };
 
@@ -146,6 +157,12 @@ export const appearance = {
   update: (id, data) => api(`/appearance/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   getSkins: (id) => api(`/appearance/${id}/skins`),
   createSkin: (id, skin) => api(`/appearance/${id}/skins`, { method: 'POST', body: JSON.stringify(skin) }),
+  uploadSkin: (id, name, file) => {
+    const body = new FormData();
+    body.append('name', name);
+    body.append('file', file);
+    return api(`/appearance/${id}/skins/upload?name=${encodeURIComponent(name)}`, { method: 'POST', body, headers: {} });
+  },
   updateSkin: (id, skinId, skin) => api(`/appearance/${id}/skins/${skinId}`, { method: 'PATCH', body: JSON.stringify(skin) }),
   activateSkin: (id, skinId) => api(`/appearance/${id}/skins/${skinId}/activate`, { method: 'POST' }),
   restoreFactory: (id) => api(`/appearance/${id}/skins/restore-factory`, { method: 'POST' }),

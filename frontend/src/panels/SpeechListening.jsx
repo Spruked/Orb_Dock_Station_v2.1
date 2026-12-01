@@ -72,11 +72,6 @@ export default function SpeechListening({ profileId }) {
     catch (reason) { setTestResult({test_type:'greeting',passed:false,notes:String(reason)}); }
   }
 
-  async function testTone() {
-    const res = await speech.testTone(profileId);
-    setTestResult(res);
-  }
-
   const values = settings || {};
   async function selectVoice(id) { try { await voiceLibrary.select(profileId, id); setSettings({...settings, voice_id:id}); } catch (reason) { setError(String(reason)); } }
 
@@ -122,9 +117,6 @@ export default function SpeechListening({ profileId }) {
             <button className="btn btn-primary" onClick={testGreeting} disabled={!settings || Boolean(error)}>
               <Play size={14} /> Test Greeting
             </button>
-            <button className="btn btn-ghost" onClick={testTone} disabled={!settings || Boolean(error)}>
-              <AlertCircle size={14} /> Tone Check
-            </button>
           </div>
           {testResult && (
             <div className={`mt-3 p-3 rounded-md ${testResult.passed ? 'text-success' : 'text-warning'}`} style={{ background: 'var(--color-surface-raised)' }}>
@@ -134,9 +126,6 @@ export default function SpeechListening({ profileId }) {
               </div>
               <div className="text-sm mt-1">{testResult.notes}</div>
               {testResult.audio_url && <audio controls src={testResult.audio_url} style={{marginTop:12,maxWidth:'100%'}} />}
-              {testResult.tone_flags?.length > 0 && (
-                <div className="text-xs mt-2 text-warning">Flags: {testResult.tone_flags.join(', ')}</div>
-              )}
             </div>
           )}
         </div>
