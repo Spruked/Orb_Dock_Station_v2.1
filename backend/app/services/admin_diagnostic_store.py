@@ -11,12 +11,15 @@ import json
 import threading
 import uuid
 from datetime import datetime, timezone
+from collections.abc import Callable
 from typing import Any
+from fastapi import HTTPException
 
 from app.services.vault_client import vault_client
 
 
-COLLECTION = "dock.admin_diagnostic_console"
+COLLECTION = "admin_diagnostic_console"
+CONFLICT_RETRIES = 3
 
 
 def utc_now() -> str:
@@ -44,23 +47,41 @@ class AdminDiagnosticStore:
     def _save(self, value: dict) -> None:
         vault_client.write(COLLECTION, value, "Admin diagnostic console record appended")
 
+    def _mutate(self, operation: Callable[[dict], Any]) -> Any:
+        """Apply one mutation to the latest collection, retrying only conflicts.
+
+        AIMS uses optimistic concurrency. On a conflict we must reload and
+        reapply the operation, rather than retrying a stale payload that could
+        overwrite another diagnostic writer's message or trace.
+        """
+        for attempt in range(CONFLICT_RETRIES):
+            data = self._load()
+            result = operation(data)
+            try:
+                self._save(data)
+                return result
+            except HTTPException as error:
+                if error.status_code != 409 or attempt == CONFLICT_RETRIES - 1:
+                    raise
+        raise RuntimeError("Diagnostic collection conflict retry exhausted")
+
     def create_session(self, owner_id: str) -> dict:
         with self._lock:
-            data = self._load()
-            now = utc_now()
-            session = {
-                "session_id": str(uuid.uuid4()),
-                "owner_id": owner_id,
-                "runtime_session_id": None,
-                "created_at": now,
-                "updated_at": now,
-                "messages": [],
-                "development_event_ids": [],
-            }
-            data["sessions"][session["session_id"]] = session
-            self._trace(data, session, "message_session_created", "success", "dock_station")
-            self._save(data)
-            return dict(session)
+            def operation(data):
+                now = utc_now()
+                session = {
+                    "session_id": str(uuid.uuid4()),
+                    "owner_id": owner_id,
+                    "runtime_session_id": None,
+                    "created_at": now,
+                    "updated_at": now,
+                    "messages": [],
+                    "development_event_ids": [],
+                }
+                data["sessions"][session["session_id"]] = session
+                self._trace(data, session, "message_session_created", "success", "dock_station")
+                return dict(session)
+            return self._mutate(operation)
 
     def list_sessions(self, owner_id: str) -> list[dict]:
         with self._lock:
@@ -77,47 +98,47 @@ class AdminDiagnosticStore:
 
     def set_runtime_session(self, session_id: str, owner_id: str, runtime_session_id: str) -> dict:
         with self._lock:
-            data = self._load()
-            session = self._owned(data, session_id, owner_id)
-            session["runtime_session_id"] = runtime_session_id
-            session["updated_at"] = utc_now()
-            self._save(data)
-            return dict(session)
+            def operation(data):
+                session = self._owned(data, session_id, owner_id)
+                session["runtime_session_id"] = runtime_session_id
+                session["updated_at"] = utc_now()
+                return dict(session)
+            return self._mutate(operation)
 
     def append_message(self, session_id: str, owner_id: str, message: dict) -> dict:
         with self._lock:
-            data = self._load()
-            session = self._owned(data, session_id, owner_id)
-            record = {"message_id": str(uuid.uuid4()), "sequence": len(session["messages"]) + 1,
-                      "created_at": utc_now(), **message}
-            session["messages"].append(record)
-            session["updated_at"] = record["created_at"]
-            self._save(data)
-            return record
+            def operation(data):
+                session = self._owned(data, session_id, owner_id)
+                record = {"message_id": str(uuid.uuid4()), "sequence": len(session["messages"]) + 1,
+                          "created_at": utc_now(), **message}
+                session["messages"].append(record)
+                session["updated_at"] = record["created_at"]
+                return record
+            return self._mutate(operation)
 
     def append_development_event(self, session_id: str, owner_id: str, event: dict) -> dict:
         with self._lock:
-            data = self._load()
-            session = self._owned(data, session_id, owner_id)
-            record = {"event_id": str(uuid.uuid4()), "created_at": utc_now(),
-                      "session_id": session_id, "verification_status": "observed", **event}
-            data["development_log"].append(record)
-            session["development_event_ids"].append(record["event_id"])
-            session["updated_at"] = record["created_at"]
-            self._save(data)
-            return record
+            def operation(data):
+                session = self._owned(data, session_id, owner_id)
+                record = {"event_id": str(uuid.uuid4()), "created_at": utc_now(),
+                          "session_id": session_id, "verification_status": "observed", **event}
+                data["development_log"].append(record)
+                session["development_event_ids"].append(record["event_id"])
+                session["updated_at"] = record["created_at"]
+                return record
+            return self._mutate(operation)
 
     def append_trace(self, session_id: str, owner_id: str, event: dict) -> dict:
         with self._lock:
-            data = self._load()
-            session = self._owned(data, session_id, owner_id)
-            record = {"trace_id": str(uuid.uuid4()), "event_id": str(uuid.uuid4()),
-                      "session_id": session_id, "timestamp": utc_now(),
-                      "producer": "dock_station.admin_diagnostic_console", **event}
-            data["glyph_trace"].append(record)
-            session["updated_at"] = record["timestamp"]
-            self._save(data)
-            return record
+            def operation(data):
+                session = self._owned(data, session_id, owner_id)
+                record = {"trace_id": str(uuid.uuid4()), "event_id": str(uuid.uuid4()),
+                          "session_id": session_id, "timestamp": utc_now(),
+                          "producer": "dock_station.admin_diagnostic_console", **event}
+                data["glyph_trace"].append(record)
+                session["updated_at"] = record["timestamp"]
+                return record
+            return self._mutate(operation)
 
     def development_log(self, session_id: str, owner_id: str) -> list[dict]:
         with self._lock:

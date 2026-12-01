@@ -3,6 +3,7 @@ import json
 import os
 import threading
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from fastapi import HTTPException
 
@@ -23,6 +24,15 @@ class VaultClient:
                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
             with urlopen(request, timeout=300 if route == "/voice/synthesize" else 15) as response:
                 return json.load(response)
+        except HTTPError as error:
+            if error.code == 409:
+                try:
+                    body = json.loads(error.read().decode("utf-8"))
+                    detail = body.get("detail", "AIMS write conflict") if isinstance(body, dict) else "AIMS write conflict"
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                    detail = "AIMS write conflict"
+                raise HTTPException(409, detail) from error
+            raise HTTPException(503, "Qwen3-TTS synthesis failed or timed out; check voice diagnostics" if route.startswith("/voice/") else "AIMS Vault unavailable or write conflicted; no local fallback was used") from error
         except Exception:
             raise HTTPException(503, "Qwen3-TTS synthesis failed or timed out; check voice diagnostics" if route.startswith("/voice/") else "AIMS Vault unavailable or write conflicted; no local fallback was used")
 
