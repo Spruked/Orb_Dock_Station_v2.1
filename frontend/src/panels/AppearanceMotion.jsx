@@ -189,7 +189,7 @@ export default function AppearanceMotion({ profileId }) {
             <div className="card-title" style={{ position: 'absolute', top: 16, left: 16 }}>Orb image preview</div>
 
             {/* ORB render */}
-            <div style={{
+            <div className={`orb-preview-stage motion-${motionState}`} style={{
               width: 140,
               height: 140,
               borderRadius: '50%',
@@ -200,9 +200,9 @@ export default function AppearanceMotion({ profileId }) {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              animation: motionState === 'listening' ? 'pulse 1.5s infinite' : motionState === 'thinking' ? 'spin 3s linear infinite' : motionState === 'speaking' ? 'pulse 0.8s infinite' : 'none',
             }}>
-              <img src={activeOrbImage} alt="Orbot Orb" style={{ width: '100%', height: '100%', objectFit: 'contain', maskImage: 'radial-gradient(ellipse 38% 38% at center, rgba(0,0,0,.25) 0 48%, #000 78%)', WebkitMaskImage: 'radial-gradient(ellipse 38% 38% at center, rgba(0,0,0,.25) 0 48%, #000 78%)' }} />
+              <img className="orb-preview-base" src={activeOrbImage} alt="Orbot Orb" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              <img className="orb-preview-core" src={activeOrbImage} alt="" />
             </div>
 
             <div className="text-xs text-muted mt-4" style={{ textTransform: 'capitalize' }}>
@@ -436,6 +436,12 @@ export default function AppearanceMotion({ profileId }) {
       </div>
 
       <style>{`
+        .orb-preview-stage { position: relative; }
+        .orb-preview-core { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; clip-path: ellipse(38% 38% at center); opacity: 0; pointer-events: none; }
+        .orb-preview-stage.motion-thinking .orb-preview-core { opacity: .75; animation: energySwirl 2.8s ease-in-out infinite; }
+        .orb-preview-stage.motion-speaking .orb-preview-core { opacity: .55; animation: energyPulse .65s ease-in-out infinite alternate; }
+        @keyframes energySwirl { 0%,100% { transform: rotate(-8deg) scale(.96); filter: saturate(1); } 50% { transform: rotate(8deg) scale(1.08); filter: saturate(1.5) hue-rotate(18deg); } }
+        @keyframes energyPulse { from { transform: scale(.96); filter: brightness(1) saturate(1); } to { transform: scale(1.08); filter: brightness(1.35) saturate(1.4); } }
         @keyframes pulse {
           0%, 100% { transform: scale(1); opacity: 1; }
           50% { transform: scale(1.05); opacity: 0.8; }
