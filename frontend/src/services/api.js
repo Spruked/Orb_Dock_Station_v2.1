@@ -115,13 +115,6 @@ export const voiceLibrary = {
   import: (name, file) => { const body = new FormData(); body.append('name', name); body.append('file', file); return api('/voice-library/import', { method: 'POST', body, headers: {} }); },
 };
 
-export const behavior = {
-  getPersonality: (id) => api(`/behavior/${id}/personality`),
-  updatePersonality: (id, data) => api(`/behavior/${id}/personality`, { method: 'PATCH', body: JSON.stringify(data) }),
-  getDirectives: (id) => api(`/behavior/${id}/directives`),
-  updateDirectives: (id, data) => api(`/behavior/${id}/directives`, { method: 'PATCH', body: JSON.stringify(data) }),
-};
-
 export const learning = {
   status: () => api('/learning/status'),
   events: (params = {}) => api(`/learning/events?${new URLSearchParams(params).toString()}`),
@@ -130,6 +123,11 @@ export const learning = {
   recovery: () => api('/learning/recovery', { method: 'POST', body: '{}' }),
   correction: (data) => api('/learning/corrections', { method: 'POST', body: JSON.stringify(data) }),
   ownerSetup: () => api('/learning/owner/setup', { method: 'POST', body: JSON.stringify({ approve_inculcation: true }) }),
+  development: (params = {}) => api(`/learning/development?${new URLSearchParams(params).toString()}`),
+  trace: (itemId) => api(`/learning/development/${encodeURIComponent(itemId)}/trace`),
+  confirm: (itemId, note = '') => api(`/learning/development/${encodeURIComponent(itemId)}/confirm`, { method: 'POST', body: JSON.stringify({ note }) }),
+  reject: (itemId, note = '') => api(`/learning/development/${encodeURIComponent(itemId)}/reject`, { method: 'POST', body: JSON.stringify({ note }) }),
+  reflections: (limit = 20) => api(`/learning/reflections?${new URLSearchParams({ limit }).toString()}`),
 };
 
 export const intelligence = {
