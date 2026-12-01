@@ -194,9 +194,26 @@ class LearningDevelopmentIntegration(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["detail"], "Orbot communication runtime is not reachable")
 
-    def test_8_live_skg_and_aims_memory_are_never_opened(self):
-        self.assertFalse((ORBOT_ROOT / "runtime" / "CALI_SKG.sqlite").exists())
-        self.assertFalse((ORBOT_ROOT / "Orbot_Vault-Logic-System" / ".local" / "host_memory").exists())
+    def test_8_every_path_in_use_is_isolated_from_the_live_system(self):
+        # The live SKG and A.I.M.S. memory may well exist on the owner's machine (and a running Orbot may be
+        # writing to them), so this checks what the code under test actually uses, not whether files exist.
+        from runtime.cali_identity import loader
+        from runtime.communication import memory as memory_module
+        temp = Path(tempfile.gettempdir()).resolve()
+        live_skg = (ORBOT_ROOT / "runtime" / "CALI_SKG.sqlite").resolve()
+        live_vault = (ORBOT_ROOT / "Orbot_Vault-Logic-System" / ".local").resolve()
+        in_use = {
+            "SKG database": Path(learning_runtime.skg.db_path).resolve(),
+            "identity SKG database": Path(loader.skg.db_path).resolve(),
+            "A.I.M.S. host memory": Path(memory_module.root).resolve(),
+            "Dock token (Orbot side)": Path(memory_module.token_path).resolve(),
+            "Dock token (Dock side)": Path(vault_client.token_path).resolve(),
+        }
+        for name, path in in_use.items():
+            with self.subTest(name):
+                self.assertTrue(path.is_relative_to(temp), f"{name} at {path}")
+                self.assertNotEqual(path, live_skg)
+                self.assertFalse(path.is_relative_to(live_vault), f"{name} at {path}")
         self.assertTrue(learning_router.RUNTIME_TIMEOUT_S > 0)
 
 
