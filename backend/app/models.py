@@ -58,6 +58,8 @@ class StageDirective(BaseModel):
     tone_note: str = ""
 
 class SpeechSettings(BaseModel):
+    voice_id: str = "cali"
+    voice_profile_id: Optional[str] = "40d388b3"
     allow_interruption: bool = True
     interruption_sensitivity: float = Field(0.5, ge=0.0, le=1.0)
     pause_timeout_ms: int = Field(800, ge=100, le=5000)
@@ -236,6 +238,10 @@ class ConversationSession(BaseModel):
     started_at: datetime
     ended_at: Optional[datetime] = None
     transcript: List[Dict[str, Any]] = []
+    turns: List[Dict[str, Any]] = []
+    live: bool = False
+    context: Dict[str, Any] = {}
+    evidence: Dict[str, Any] = {}
     outcome: Optional[str] = None
     stage_transitions: List[str] = []
     actions_requested: int = 0

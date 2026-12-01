@@ -38,7 +38,7 @@ async def test_greeting(profile_id: str, owner=Depends(get_current_owner)):
     if not p:
         raise HTTPException(status_code=404, detail="Profile not found")
 
-    result = await run_in_threadpool(vault_client.call, "/voice/synthesize", {"text": p.speech.greeting_text[:300]})
+    result = await run_in_threadpool(vault_client.call, "/voice/synthesize", {"text": p.speech.greeting_text[:300], "voice_profile_id": p.speech.voice_profile_id})
     return TryItLiveResult(
         test_type="greeting",
         passed=True,
@@ -46,24 +46,4 @@ async def test_greeting(profile_id: str, owner=Depends(get_current_owner)):
         audio_url="data:audio/wav;base64," + result["audio_wav"],
         latency_ms=result["latency_ms"],
         tone_flags=[],
-    )
-
-@router.post("/{profile_id}/test-tone", response_model=TryItLiveResult)
-async def test_tone(profile_id: str, owner=Depends(get_current_owner)):
-    p = profile_service.get_profile(profile_id)
-    if not p:
-        raise HTTPException(status_code=404, detail="Profile not found")
-
-    # Configuration rules only; do not claim an acoustic or semantic evaluation.
-    flags = []
-    if p.personality.conviction > 0.9:
-        flags.append("potentially_overbearing")
-    if p.personality.warmth < 0.3:
-        flags.append("sounds_flat")
-
-    return TryItLiveResult(
-        test_type="tone_check",
-        passed=len(flags) == 0,
-        notes="Configuration rule check only; no voice/tone model was evaluated." if not flags else f"Configuration flags: {', '.join(flags)}",
-        tone_flags=flags,
     )

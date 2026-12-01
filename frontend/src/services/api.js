@@ -1,5 +1,29 @@
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 let sessionPromise = null;
+const CACHE_PREFIX = 'orb-dock:last-known:';
+const statusListeners = new Set();
+const requestState = new Map();
+
+function publishStatus(path, status, error = '') {
+  requestState.set(path, { status, error, at: Date.now() });
+  statusListeners.forEach(listener => listener({ path, status, error }));
+}
+
+export function subscribeApiStatus(listener) {
+  statusListeners.add(listener);
+  return () => statusListeners.delete(listener);
+}
+
+export function getCached(path) {
+  try {
+    const value = localStorage.getItem(`${CACHE_PREFIX}${path}`);
+    return value ? JSON.parse(value) : null;
+  } catch { return null; }
+}
+
+function cacheResponse(path, data) {
+  try { localStorage.setItem(`${CACHE_PREFIX}${path}`, JSON.stringify({ data, savedAt: new Date().toISOString() })); } catch { /* Storage is optional. */ }
+}
 
 export function beginMemorySession() {
   if (!sessionPromise) {
@@ -28,25 +52,39 @@ export function endMemorySession() {
 
 async function api(path, opts = {}) {
   const token = localStorage.getItem('orb_token');
-  if (token && !path.startsWith('/auth') && !path.startsWith('/memory') && !path.startsWith('/diagnostics')) await beginMemorySession();
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...opts,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token && { Authorization: `Bearer ${token}` }),
-      ...(sessionStorage.getItem('aims_session') && {'X-Orbot-Session':sessionStorage.getItem('aims_session')}),
-      ...opts.headers,
-    },
-  });
-  if (res.status === 401) {
-    localStorage.removeItem('orb_token');
-    window.location.reload();
+  const readOnly = !opts.method || opts.method.toUpperCase() === 'GET';
+  publishStatus(path, 'loading');
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...opts,
+      headers: {
+        ...(opts.body instanceof FormData ? {} : {'Content-Type': 'application/json'}),
+        ...(token && { Authorization: `Bearer ${token}` }),
+        ...(sessionStorage.getItem('aims_session') && {'X-Orbot-Session':sessionStorage.getItem('aims_session')}),
+        ...opts.headers,
+      },
+    });
+    if (res.status === 401 && token) {
+      localStorage.removeItem('orb_token');
+      window.location.reload();
+    }
+    if (!res.ok) {
+      const text = await res.text();
+      const cached = getCached(path);
+      publishStatus(path, cached ? 'stale' : 'error', text);
+      if (readOnly && cached) return cached.data;
+      throw new Error(text);
+    }
+    const data = await res.json();
+    cacheResponse(path, data);
+    publishStatus(path, 'connected');
+    return data;
+  } catch (error) {
+    const cached = getCached(path);
+    publishStatus(path, cached ? 'stale' : 'offline', String(error));
+    if (readOnly && cached) return cached.data;
+    throw error;
   }
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text);
-  }
-  return res.json();
 }
 
 export const auth = {
@@ -70,11 +108,28 @@ export const speech = {
   testTone: (id) => api(`/speech/${id}/test-tone`, { method: 'POST' }),
 };
 
+export const voiceLibrary = {
+  list: () => api('/voice-library'),
+  preview: async id => { const res = await fetch(`${API_BASE}/voice-library/${id}/preview`, { headers: { Authorization: `Bearer ${localStorage.getItem('orb_token')}` } }); if (!res.ok) throw new Error('Voice preview unavailable'); return URL.createObjectURL(await res.blob()); },
+  select: (profileId, voiceId) => api(`/voice-library/${profileId}/select/${voiceId}`, { method: 'POST' }),
+  import: (name, file) => { const body = new FormData(); body.append('name', name); body.append('file', file); return api('/voice-library/import', { method: 'POST', body, headers: {} }); },
+};
+
 export const behavior = {
   getPersonality: (id) => api(`/behavior/${id}/personality`),
   updatePersonality: (id, data) => api(`/behavior/${id}/personality`, { method: 'PATCH', body: JSON.stringify(data) }),
   getDirectives: (id) => api(`/behavior/${id}/directives`),
   updateDirectives: (id, data) => api(`/behavior/${id}/directives`, { method: 'PATCH', body: JSON.stringify(data) }),
+};
+
+export const learning = {
+  status: () => api('/learning/status'),
+  events: (params = {}) => api(`/learning/events?${new URLSearchParams(params).toString()}`),
+  retrieve: (query, sessionId) => api(`/learning/retrieve?${new URLSearchParams({ query, session_id: sessionId || '' }).toString()}`),
+  maintenance: (idle = false) => api('/learning/maintenance', { method: 'POST', body: JSON.stringify({ idle }) }),
+  recovery: () => api('/learning/recovery', { method: 'POST', body: '{}' }),
+  correction: (data) => api('/learning/corrections', { method: 'POST', body: JSON.stringify(data) }),
+  ownerSetup: () => api('/learning/owner/setup', { method: 'POST', body: JSON.stringify({ approve_inculcation: true }) }),
 };
 
 export const intelligence = {
@@ -91,6 +146,7 @@ export const intelligence = {
 
 export const tools = {
   get: (id) => api(`/tools/${id}`),
+  inventory: (id) => api(`/tools/${id}/inventory`),
   update: (id, data) => api(`/tools/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
 };
 
@@ -101,6 +157,12 @@ export const appearance = {
   update: (id, data) => api(`/appearance/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   getSkins: (id) => api(`/appearance/${id}/skins`),
   createSkin: (id, skin) => api(`/appearance/${id}/skins`, { method: 'POST', body: JSON.stringify(skin) }),
+  uploadSkin: (id, name, file) => {
+    const body = new FormData();
+    body.append('name', name);
+    body.append('file', file);
+    return api(`/appearance/${id}/skins/upload?name=${encodeURIComponent(name)}`, { method: 'POST', body, headers: {} });
+  },
   updateSkin: (id, skinId, skin) => api(`/appearance/${id}/skins/${skinId}`, { method: 'PATCH', body: JSON.stringify(skin) }),
   activateSkin: (id, skinId) => api(`/appearance/${id}/skins/${skinId}/activate`, { method: 'POST' }),
   restoreFactory: (id) => api(`/appearance/${id}/skins/restore-factory`, { method: 'POST' }),
@@ -117,6 +179,12 @@ export const liveTest = {
 
 export const diagnostics = {
   snapshot: () => api('/diagnostics/snapshot'),
+  chat: (payload, signal) => api('/diagnostics/chat', { method: 'POST', body: JSON.stringify(payload), signal }),
+  chatSessions: () => api('/diagnostics/chat/sessions'),
+  chatSession: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}`),
+  chatDevelopmentLog: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/development-log`),
+  chatGlyphTrace: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/glyph-trace`),
+  chatExport: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/export`),
   health: () => api('/diagnostics/health'),
   pointer: () => api('/diagnostics/pointer'),
   recovery: () => api('/diagnostics/pointer/recovery', { method: 'POST' }),
@@ -130,7 +198,7 @@ export const statistics = {
 };
 
 export const conversations = {
-  list: (profileId) => api(`/conversations?profile_id=${profileId}`),
+  list: (profileId) => api(profileId ? `/conversations?profile_id=${encodeURIComponent(profileId)}` : '/conversations'),
 };
 
 export const tryItLive = {
