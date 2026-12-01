@@ -21,6 +21,22 @@ class DesktopPresentationUpdate(BaseModel):
     value: dict
     expected_entry_id: str | None = None
 
+
+def _sync_active_skin(profile_id: str, skin: SkinConfig):
+    """Apply a skin to the profile and the shared Orb presentation setting."""
+    current = vault_client.call("/presentation/preferences")
+    current_value = dict(current.get("value") or {})
+    current_value.update({
+        "profile_id": profile_id,
+        "skin_id": skin.id,
+        "skin_texture_url": skin.texture_url or "",
+    })
+    presentation = vault_client.call("/presentation/preferences", {
+        "value": current_value,
+        "expected_entry_id": current.get("entry_id"),
+    })
+    return presentation
+
 def get_current_owner(authorization: str = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing or invalid authorization")
@@ -133,9 +149,10 @@ async def activate_skin(profile_id: str, skin_id: str, owner=Depends(get_current
     if not skin:
         raise HTTPException(status_code=404, detail="Skin not found")
 
+    presentation = _sync_active_skin(profile_id, skin)
     updated = p.appearance.model_copy(update={"active_skin_id": skin_id})
     profile_service.update_profile(profile_id, ProfileUpdate(appearance=updated))
-    return {"active_skin_id": skin_id, "name": skin.name}
+    return {"active_skin_id": skin_id, "name": skin.name, "presentation": presentation}
 
 @router.post("/{profile_id}/skins/restore-factory")
 async def restore_factory_skin(profile_id: str, owner=Depends(get_current_owner)):
@@ -143,9 +160,13 @@ async def restore_factory_skin(profile_id: str, owner=Depends(get_current_owner)
     if not p:
         raise HTTPException(status_code=404, detail="Profile not found")
 
-    updated = p.appearance.model_copy(update={"active_skin_id": "factory-orb-v1"})
+    factory = next((skin for skin in p.appearance.skins if skin.is_factory), None)
+    if not factory:
+        raise HTTPException(status_code=404, detail="Factory skin not found")
+    presentation = _sync_active_skin(profile_id, factory)
+    updated = p.appearance.model_copy(update={"active_skin_id": factory.id})
     profile_service.update_profile(profile_id, ProfileUpdate(appearance=updated))
-    return {"active_skin_id": "factory-orb-v1", "message": "Factory skin restored"}
+    return {"active_skin_id": factory.id, "message": "Factory skin restored", "presentation": presentation}
 
 @router.post("/{profile_id}/motion-preview")
 async def set_motion_preview(profile_id: str, req: MotionPreviewRequest, owner=Depends(get_current_owner)):

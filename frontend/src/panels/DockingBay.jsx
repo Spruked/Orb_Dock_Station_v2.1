@@ -15,11 +15,11 @@ export default function DockingBay() {
     try {
       setStartup(await invoke('startup_status')); setPeer(JSON.parse(await invoke('peer_status')));
       const prefs = await appearance.desktopPreferences();
-      setOrbSkin(prefs.value?.skin_texture_url || (prefs.value?.skin_id === 'orbot-red-blue' ? 'cali-cybernetic' : 'cali-cybernetic'));
+      setOrbSkin(prefs.value?.skin_texture_url || 'orbs-energy-core');
     }
     catch { setPeer(null); }
   }
-  const activeOrbImage = ['cali-launch', 'cali-cybernetic'].includes(orbSkin) ? caliOrbImage : (orbSkin || caliOrbImage);
+  const activeOrbImage = ['cali-launch', 'cali-cybernetic', 'orbs-energy-core'].includes(orbSkin) ? caliOrbImage : (orbSkin || caliOrbImage);
   useEffect(() => { refresh(); const interval = setInterval(refresh, 2000); return () => clearInterval(interval); }, []);
   async function act(command) {
     try { setError(''); await invoke(command); await refresh(); }

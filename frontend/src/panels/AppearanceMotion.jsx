@@ -64,29 +64,15 @@ export default function AppearanceMotion({ profileId }) {
   }
 
   async function activateSkin(skinId) {
-    await appearance.activateSkin(profileId, skinId);
+    const activation = await appearance.activateSkin(profileId, skinId);
     setActiveSkinId(skinId);
-    const skin = skins.find(s => s.id === skinId);
-    if (skin) {
-      const current = desktop || (await appearance.desktopPreferences());
-      const currentValue = current.value || current;
-      const currentRevision = current.entry_id || desktopRevision;
-      const result = await appearance.saveDesktopPreferences(profileId, { ...currentValue, skin_id: skin.id, skin_texture_url: skin.texture_url || '' }, currentRevision);
-      setDesktop(result.value); setDesktopRevision(result.entry_id);
-    }
+    if (activation.presentation) { setDesktop(activation.presentation.value); setDesktopRevision(activation.presentation.entry_id); }
     await load();
   }
 
   async function restoreFactory() {
-    await appearance.restoreFactory(profileId);
-    const factory = skins.find(s => s.is_factory) || skins[0];
-    if (factory) {
-      const current = desktop || (await appearance.desktopPreferences());
-      const currentValue = current.value || current;
-      const currentRevision = current.entry_id || desktopRevision;
-      const result = await appearance.saveDesktopPreferences(profileId, { ...currentValue, skin_id: factory.id, skin_texture_url: factory.texture_url || 'cali-cybernetic' }, currentRevision);
-      setDesktop(result.value); setDesktopRevision(result.entry_id);
-    }
+    const restored = await appearance.restoreFactory(profileId);
+    if (restored.presentation) { setDesktop(restored.presentation.value); setDesktopRevision(restored.presentation.entry_id); }
     await load();
   }
 
@@ -119,16 +105,8 @@ export default function AppearanceMotion({ profileId }) {
       const created = await appearance.uploadSkin(profileId, newSkinName.trim(), skinFile);
       const fresh = await appearance.get(profileId);
       setConfig(fresh); setSkins(fresh.skins || []); setActiveSkinId(created.skin_id);
-      await appearance.activateSkin(profileId, created.skin_id);
-      const skin = (fresh.skins || []).find(item => item.id === created.skin_id);
-      const current = await appearance.desktopPreferences();
-      const currentValue = current.value || current;
-      const result = await appearance.saveDesktopPreferences(profileId, {
-        ...currentValue,
-        skin_id: created.skin_id,
-        skin_texture_url: skin?.texture_url || '',
-      }, current.entry_id);
-      setDesktop(result.value); setDesktopRevision(result.entry_id);
+      const activation = await appearance.activateSkin(profileId, created.skin_id);
+      if (activation.presentation) { setDesktop(activation.presentation.value); setDesktopRevision(activation.presentation.entry_id); }
       setNewSkinName(''); setSkinFile(null);
       setDesktopNotice('Skin saved and synchronized to the launched Orb, docked Orb, and preview.');
     } catch (reason) {
@@ -155,7 +133,7 @@ export default function AppearanceMotion({ profileId }) {
   }
 
   const activeSkin = skins.find(s => s.id === activeSkinId) || skins[0];
-  const activeOrbImage = (['cali-launch', 'cali-cybernetic'].includes(activeSkin?.texture_url) || activeSkin?.id === 'orbot-red-blue') ? caliOrbImage : (activeSkin?.texture_url || caliOrbImage);
+  const activeOrbImage = (['cali-launch', 'cali-cybernetic', 'orbs-energy-core'].includes(activeSkin?.texture_url) || activeSkin?.id === 'orbot-red-blue' || activeSkin?.id === 'orbs-energy-core') ? caliOrbImage : (activeSkin?.texture_url || caliOrbImage);
 
   const motionStates = [
     { id: 'idle', label: 'Idle', desc: 'Waiting state' },

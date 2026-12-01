@@ -46,9 +46,9 @@ class ProfileService:
                     endpoint="http://127.0.0.1:16520/v1", healthy=False))],
                 active_lane="local", fallback_enabled=False),
             appearance=AppearanceConfig(skins=[SkinConfig(
-                id="orbot-red-blue", name="Orbot Red / Blue", is_factory=True,
-                base_color="#a91922", secondary_color="#265aff", texture_url="cali-cybernetic")],
-                active_skin_id="orbot-red-blue"),
+                id="orbs-energy-core", name="Translucent ORBS Energy Core", is_factory=True,
+                base_color="#a91922", secondary_color="#265aff", texture_url="orbs-energy-core")],
+                active_skin_id="orbs-energy-core"),
             speech=SpeechSettings(greeting_text="Hello. I am Orbot."),
         )
 
