@@ -10,6 +10,8 @@ export default function AppearanceMotion({ profileId }) {
   const [activeSkinId, setActiveSkinId] = useState(null);
   const [editingSkin, setEditingSkin] = useState(null);
   const [newSkinName, setNewSkinName] = useState('');
+  const [skinFile, setSkinFile] = useState(null);
+  const [uploadingSkin, setUploadingSkin] = useState(false);
   const [motionState, setMotionState] = useState('idle');
   const [saved, setSaved] = useState(false);
   const [desktop, setDesktop] = useState(null);
@@ -108,6 +110,32 @@ export default function AppearanceMotion({ profileId }) {
     await appearance.createSkin(profileId, skin);
     setNewSkinName('');
     load();
+  }
+
+  async function uploadAndActivateSkin() {
+    if (!skinFile || !newSkinName.trim() || uploadingSkin) return;
+    setUploadingSkin(true); setError(''); setDesktopError(''); setDesktopNotice('');
+    try {
+      const created = await appearance.uploadSkin(profileId, newSkinName.trim(), skinFile);
+      const fresh = await appearance.get(profileId);
+      setConfig(fresh); setSkins(fresh.skins || []); setActiveSkinId(created.skin_id);
+      await appearance.activateSkin(profileId, created.skin_id);
+      const skin = (fresh.skins || []).find(item => item.id === created.skin_id);
+      const current = await appearance.desktopPreferences();
+      const currentValue = current.value || current;
+      const result = await appearance.saveDesktopPreferences(profileId, {
+        ...currentValue,
+        skin_id: created.skin_id,
+        skin_texture_url: skin?.texture_url || '',
+      }, current.entry_id);
+      setDesktop(result.value); setDesktopRevision(result.entry_id);
+      setNewSkinName(''); setSkinFile(null);
+      setDesktopNotice('Skin saved and synchronized to the launched Orb, docked Orb, and preview.');
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setUploadingSkin(false);
+    }
   }
 
   async function updateSkin(skinId, patch) {
@@ -247,6 +275,18 @@ export default function AppearanceMotion({ profileId }) {
               <button className="btn btn-primary text-xs" onClick={createSkin}>
                 <Palette size={12} /> Create
               </button>
+            </div>
+            <div className="flex flex-col gap-2 mt-3" style={{ borderTop: '1px solid var(--color-border)', paddingTop: 12 }}>
+              <label className="text-xs text-muted">Insert image skin (PNG, JPEG, or WebP; up to 4 MB)</label>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={event => setSkinFile(event.target.files?.[0] || null)}
+              />
+              <button className="btn btn-secondary text-xs" disabled={!skinFile || !newSkinName.trim() || uploadingSkin} onClick={uploadAndActivateSkin}>
+                <Upload size={12} /> {uploadingSkin ? 'Saving skin…' : 'Insert image and use everywhere'}
+              </button>
+              <span className="text-xs text-muted">One upload updates all three Orb surfaces through the shared AIMS presentation setting.</span>
             </div>
           </div>
         </div>

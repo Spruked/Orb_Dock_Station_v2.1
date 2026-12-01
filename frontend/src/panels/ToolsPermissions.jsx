@@ -1,72 +1,93 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Cable, CircleCheck, CircleOff, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { tools } from '../services/api';
-import { ShieldCheck, ShieldAlert } from 'lucide-react';
 
+const statusStyle = {
+  available: { color: '#86efac', background: 'rgba(34, 197, 94, .14)' },
+  unverified: { color: '#facc15', background: 'rgba(245, 158, 11, .14)' },
+  not_wired: { color: '#cbd5e1', background: 'rgba(148, 163, 184, .14)' },
+};
+
+function statusText(tool) {
+  if (!tool.wired) return 'Not wired';
+  return tool.runtime_status === 'available' ? 'Wired · available' : 'Wired · unverified';
+}
 export default function ToolsPermissions({ profileId }) {
-  const [toolList, setToolList] = useState([]);
+  const [inventory, setInventory] = useState({ tools: [], runtime_connected: false, runtime_error: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => { if (profileId) load(); }, [profileId]);
+  const [saving, setSaving] = useState('');
 
   async function load() {
+    if (!profileId) return;
     setLoading(true); setError('');
-    try { setToolList(await tools.get(profileId)); }
+    try { setInventory(await tools.inventory(profileId)); }
     catch (reason) { setError(String(reason)); }
     finally { setLoading(false); }
   }
 
+  useEffect(() => { void load(); }, [profileId]);
+
   async function toggleTool(id) {
-    const updated = toolList.map(t => 
-      t.id === id ? { ...t, enabled: !t.enabled } : t
-    );
-    try { await tools.update(profileId, updated); setToolList(updated); setError(''); }
-    catch (reason) { setError(String(reason)); }
+    const updated = inventory.tools.map(tool => tool.id === id ? { ...tool, enabled: !tool.enabled } : tool);
+    setSaving(id);
+    try {
+      const saved = await tools.update(profileId, updated.map(tool => ({ id: tool.id, name: tool.name, description: tool.description, enabled: tool.enabled, requires_approval: tool.requires_approval, category: tool.category })));
+      const savedById = Object.fromEntries(saved.map(tool => [tool.id, tool]));
+      setInventory(current => ({ ...current, tools: current.tools.map(tool => ({ ...tool, ...(savedById[tool.id] || {}), profile_configured: Boolean(savedById[tool.id]) })) }));
+      setError('');
+    } catch (reason) { setError(String(reason)); }
+    finally { setSaving(''); }
   }
 
-  const categories = [...new Set(toolList.map(t => t.category))];
+  const grouped = useMemo(() => inventory.tools.reduce((groups, tool) => {
+    const category = tool.category || 'General';
+    groups[category] = [...(groups[category] || []), tool];
+    return groups;
+  }, {}), [inventory.tools]);
+  const wiredCount = inventory.tools.filter(tool => tool.wired).length;
+  const notWiredCount = inventory.tools.length - wiredCount;
+  const enabledCount = inventory.tools.filter(tool => tool.enabled).length;
+  const googleTools = inventory.tools.filter(tool => tool.category?.toLowerCase() === 'google');
 
   return (
-    <div className="p-6" style={{ maxWidth: 900 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 600, marginBottom: 4 }}>Tools & Permissions</h1>
-      <p className="text-secondary mb-6">
-        Selecting a tool here does <strong>not</strong> authorize its execution at runtime. 
-        These are saved profile settings. Runtime execution and permit integration are not connected here.
-      </p>
-
-      {error && <p role="alert" className="text-danger">{error}</p>}
-      {!profileId ? <p>Select a profile in Overview to view its tool settings.</p> : loading ? <p>Loading tools�</p> : !error && toolList.length === 0 ? <div className="card">No tools are configured for this profile. This panel does not discover runtime capabilities or issue execution permits.</div> : null}
-      <div className="flex flex-col gap-4">
-        {categories.map(cat => (
-          <div key={cat} className="card">
-            <div className="card-title mb-3" style={{ textTransform: 'capitalize' }}>{cat}</div>
-            <div className="flex flex-col gap-2">
-              {toolList.filter(t => t.category === cat).map(tool => (
-                <div key={tool.id} className="flex items-center gap-3 p-3 rounded-md" style={{ background: 'var(--color-surface-raised)' }}>
-                  <div 
-                    className={`toggle ${tool.enabled ? 'active' : ''}`}
-                    onClick={() => toggleTool(tool.id)}
-                    style={{ flexShrink: 0 }}
-                  />
-                  <div style={{ flex: 1 }}>
-                    <div className="text-sm font-medium">{tool.name}</div>
-                    <div className="text-xs text-muted">{tool.description}</div>
-                  </div>
-                  {tool.requires_approval ? (
-                    <span className="badge badge-warning flex items-center gap-1">
-                      <ShieldAlert size={10} /> Approval required
-                    </span>
-                  ) : (
-                    <span className="badge badge-healthy flex items-center gap-1">
-                      <ShieldCheck size={10} /> No profile approval flag
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
+    <div className="p-6" style={{ maxWidth: 1100 }}>
+      <div className="flex items-center justify-between" style={{ gap: 16, marginBottom: 4 }}>
+        <div><h1 style={{ fontSize: 22, fontWeight: 600 }}>Tools &amp; Permissions</h1><p className="text-secondary" style={{ marginTop: 4 }}>Live capability status and saved profile switches. A switch does not grant execution authority.</p></div>
+        <button className="btn btn-ghost" type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> {loading ? 'Checking…' : 'Refresh'}</button>
       </div>
+
+      <div className="card" style={{ margin: '20px 0', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
+        {[
+          ['Wired', wiredCount, 'Live runtime capability registry'],
+          ['Not wired', notWiredCount, 'Known but unavailable here'],
+          ['Profile ON', enabledCount, 'Saved profile settings'],
+          ['Google ON', googleTools.filter(tool => tool.enabled).length, 'Gmail, Calendar, Drive, Contacts'],
+        ].map(([label, value, detail]) => <div key={label} style={{ padding: 12, borderRadius: 8, background: 'var(--color-surface-raised)' }}><div className="text-xs text-muted">{label}</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 3 }}>{value}</div><div className="text-xs text-muted">{detail}</div></div>)}
+      </div>
+
+      {error && <p role="alert" className="text-danger" style={{ marginBottom: 12 }}>{error}</p>}
+      {inventory.runtime_error && <div className="card" style={{ borderColor: 'var(--color-warning)', marginBottom: 16 }}><div className="flex items-center gap-2 text-warning"><CircleOff size={15} /> Live runtime registry unavailable</div><div className="text-xs text-muted" style={{ marginTop: 5 }}>{inventory.runtime_error}</div><div className="text-xs text-muted" style={{ marginTop: 5 }}>Wired status is limited to the last successful read; not-wired entries are not executable.</div></div>}
+      {!profileId ? <p>Select a profile in Overview to view its tool settings.</p> : loading ? <p>Loading capability inventory…</p> : null}
+      {!loading && !inventory.tools.length && <div className="card">No capability records were returned. The panel cannot infer tools from profile settings alone.</div>}
+
+      <div className="flex flex-col gap-4">
+        {Object.entries(grouped).map(([category, categoryTools]) => <div key={category} className="card">
+          <div className="flex items-center justify-between" style={{ marginBottom: 12 }}><div className="card-title">{category}</div><span className="text-xs text-muted">{categoryTools.length} tool{categoryTools.length === 1 ? '' : 's'}</span></div>
+          <div className="flex flex-col gap-2">
+            {categoryTools.map(tool => {
+              const color = statusStyle[tool.runtime_status] || statusStyle.not_wired;
+              return <div key={tool.id} className="flex items-center gap-3 p-3 rounded-md" style={{ background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-subtle)' }}>
+                <button type="button" className={`toggle ${tool.enabled ? 'active' : ''}`} role="switch" aria-checked={Boolean(tool.enabled)} aria-label={`Turn ${tool.name} ${tool.enabled ? 'off' : 'on'}`} onClick={() => void toggleTool(tool.id)} disabled={saving === tool.id} style={{ flexShrink: 0 }} />
+                <div style={{ flex: 1, minWidth: 0 }}><div className="flex items-center gap-2"><div className="text-sm font-medium">{tool.name}</div>{tool.category?.toLowerCase() === 'google' && <span className="text-xs text-muted">Google</span>}</div><div className="text-xs text-muted">{tool.description}</div><div className="text-xs text-muted" style={{ marginTop: 4 }}>ID: {tool.id}</div></div>
+                <div style={{ display: 'grid', gap: 5, justifyItems: 'end' }}><span className="badge" style={{ color: color.color, background: color.background }}>{tool.wired ? <Cable size={11} /> : <CircleOff size={11} />} {statusText(tool)}</span>{tool.requires_approval ? <span className="badge badge-warning"><ShieldAlert size={10} /> Approval required</span> : <span className="badge badge-healthy"><ShieldCheck size={10} /> No profile approval flag</span>}</div>
+              </div>;
+            })}
+          </div>
+        </div>)}
+      </div>
+
+      <div className="card" style={{ marginTop: 16 }}><div className="card-title flex items-center gap-2"><CircleCheck size={16} /> What these switches mean</div><p className="text-xs text-muted" style={{ marginTop: 8 }}>ON/OFF is the saved profile preference. Wired/Not wired is the independently measured runtime connection. A Google tool can be switched ON as a profile preference while remaining Not wired until an authenticated Google connector is registered. Neither state grants an execution permit.</p></div>
     </div>
   );
 }
