@@ -180,6 +180,7 @@ export const liveTest = {
 export const diagnostics = {
   snapshot: () => api('/diagnostics/snapshot'),
   chat: (payload, signal) => api('/diagnostics/chat', { method: 'POST', body: JSON.stringify(payload), signal }),
+  chatCreate: () => api('/diagnostics/chat/sessions', { method: 'POST', body: '{}' }),
   chatSessions: () => api('/diagnostics/chat/sessions'),
   chatSession: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}`),
   chatDevelopmentLog: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/development-log`),

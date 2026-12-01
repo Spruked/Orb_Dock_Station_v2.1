@@ -42,6 +42,14 @@ class FakeDiagnosticStore:
 
 
 class DiagnosticChatTests(unittest.TestCase):
+    def test_new_session_endpoint_creates_active_session(self):
+        store = FakeDiagnosticStore()
+        with patch.object(diagnostics, "admin_diagnostic_store", store), patch.object(
+            diagnostics.vault_client, "call", return_value={"session_id": "runtime-session"}
+        ):
+            result = diagnostics.diagnostic_chat_create_session(owner={"sub": "owner@example.com"})
+        self.assertEqual(result["session_id"], "admin-session")
+
     def test_chat_uses_existing_reasoning_without_speech(self):
         store = FakeDiagnosticStore()
         calls = []
@@ -67,6 +75,23 @@ class DiagnosticChatTests(unittest.TestCase):
         self.assertFalse(conversation["speak"])
         self.assertIn("Speech and hearing", conversation["text"])
         self.assertIn("Analyze the microphone evidence", conversation["text"])
+
+    def test_provider_model_falls_back_to_live_runtime_status(self):
+        store = FakeDiagnosticStore()
+
+        def gateway(route, payload=None):
+            if route == "/sessions":
+                return {"session_id": "runtime-session"}
+            if route == "/status":
+                return {"provider": "nvidia", "professional_context": {"model": "nemotron-live"}}
+            return {"text": "Measured evidence reviewed.", "context": {}, "inference_context": {}}
+
+        with patch.object(diagnostics, "admin_diagnostic_store", store), patch.object(diagnostics.vault_client, "call", side_effect=gateway):
+            result = asyncio.run(diagnostics.diagnostic_chat(
+                DiagnosticChatRequest(message="Review this."), owner={"sub": "owner@example.com"},
+            ))
+        self.assertEqual(result["provider"], "nvidia")
+        self.assertEqual(result["model"], "nemotron-live")
 
 
 if __name__ == "__main__":

@@ -23,6 +23,24 @@ class DiagnosticChatRequest(BaseModel):
     measurements: Dict[str, Any] = Field(default_factory=dict)
 
 
+def _runtime_identity(result: dict) -> tuple[str, str]:
+    """Resolve provider/model from actual runtime response, then live status."""
+    context = result.get("context") if isinstance(result.get("context"), dict) else {}
+    inference = result.get("inference_context") if isinstance(result.get("inference_context"), dict) else {}
+    provider = inference.get("provider") or context.get("provider")
+    model = context.get("model_id") or inference.get("model")
+    if provider and model:
+        return str(provider), str(model)
+    try:
+        status = vault_client.call("/status")
+        provider = provider or status.get("provider")
+        professional = status.get("professional_context") if isinstance(status, dict) else {}
+        model = model or (professional or {}).get("model")
+    except HTTPException:
+        pass
+    return str(provider or "unavailable"), str(model or "unavailable")
+
+
 def get_current_owner(authorization: str = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing or invalid authorization")
@@ -31,6 +49,20 @@ def get_current_owner(authorization: str = Header(None)):
     if not payload:
         raise HTTPException(status_code=401, detail="Invalid token")
     return payload
+
+
+def _create_diagnostic_session(owner_id: str) -> dict:
+    """Create the durable Dock record and its immediately usable CALI session."""
+    session = admin_diagnostic_store.create_session(owner_id)
+    try:
+        runtime = vault_client.call("/sessions", {})
+        runtime_session_id = str(runtime.get("session_id") or "")
+        if not runtime_session_id:
+            raise HTTPException(503, "Communication returned no diagnostic session identifier")
+        return admin_diagnostic_store.set_runtime_session(session["session_id"], owner_id, runtime_session_id)
+    except HTTPException as error:
+        admin_diagnostic_store.close_session(session["session_id"], owner_id, str(error.detail))
+        raise
 
 
 @router.get("/inculcation")
@@ -51,8 +83,10 @@ async def diagnostic_chat(req: DiagnosticChatRequest, owner=Depends(get_current_
         session = admin_diagnostic_store.get_session(req.session_id, owner_id)
         if not session:
             raise HTTPException(404, "Diagnostic session not found")
+        if session.get("status", "active") != "active":
+            raise HTTPException(409, "Diagnostic session expired or closed; historical review remains available")
     else:
-        session = admin_diagnostic_store.create_session(owner_id)
+        session = _create_diagnostic_session(owner_id)
         req.session_id = session["session_id"]
     session_id = session["session_id"]
     turn_id = str(__import__("uuid").uuid4())
@@ -137,16 +171,17 @@ async def diagnostic_chat(req: DiagnosticChatRequest, owner=Depends(get_current_
             "status": "failed", "parent_message_id": user_message["message_id"],
             "error": error_text,
         })
+        if error.status_code == 409:
+            admin_diagnostic_store.close_session(session_id, owner_id, error_text)
         admin_diagnostic_store.append_trace(session_id, owner_id, {
             "event_type": "turn_failed", "turn_id": turn_id,
             "actor": "communication_runtime", "status": "failure", "error": error_text,
         })
+        if error.status_code == 409:
+            raise HTTPException(409, "Diagnostic session expired or closed; historical review remains available") from error
         raise HTTPException(503, f"CALI diagnostic reasoning unavailable: {error.detail}") from error
     response_text = result.get("text", "")
-    result_context = result.get("context") if isinstance(result.get("context"), dict) else {}
-    model_id = result_context.get("model_id")
-    inference_context = result.get("inference_context") if isinstance(result.get("inference_context"), dict) else {}
-    provider = inference_context.get("provider")
+    provider, model_id = _runtime_identity(result)
     admin_diagnostic_store.append_trace(session_id, owner_id, {
         "event_type": "model_response_received", "turn_id": turn_id,
         "actor": "communication_runtime", "status": "success", "provider": provider,
@@ -182,6 +217,13 @@ async def diagnostic_chat(req: DiagnosticChatRequest, owner=Depends(get_current_
         "execution_authority": False,
         "captured_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.post("/chat/sessions")
+def diagnostic_chat_create_session(owner=Depends(get_current_owner)):
+    """Create and select an immediately usable durable diagnostic session."""
+    owner_id = str(owner.get("sub") or owner.get("email") or "owner")
+    return _create_diagnostic_session(owner_id)
 
 
 @router.get("/chat/sessions")

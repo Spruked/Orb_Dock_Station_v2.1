@@ -73,6 +73,9 @@ class AdminDiagnosticStore:
                     "session_id": str(uuid.uuid4()),
                     "owner_id": owner_id,
                     "runtime_session_id": None,
+                    "status": "active",
+                    "closed_at": None,
+                    "close_reason": None,
                     "created_at": now,
                     "updated_at": now,
                     "messages": [],
@@ -105,10 +108,24 @@ class AdminDiagnosticStore:
                 return dict(session)
             return self._mutate(operation)
 
+    def close_session(self, session_id: str, owner_id: str, reason: str) -> dict:
+        with self._lock:
+            def operation(data):
+                session = self._owned(data, session_id, owner_id)
+                if session.get("status") != "closed":
+                    session["status"] = "closed"
+                    session["closed_at"] = utc_now()
+                    session["close_reason"] = str(reason)[:500]
+                    session["updated_at"] = session["closed_at"]
+                return dict(session)
+            return self._mutate(operation)
+
     def append_message(self, session_id: str, owner_id: str, message: dict) -> dict:
         with self._lock:
             def operation(data):
                 session = self._owned(data, session_id, owner_id)
+                if session.get("status", "active") != "active":
+                    raise ValueError("Diagnostic session is closed; historical review remains available")
                 record = {"message_id": str(uuid.uuid4()), "sequence": len(session["messages"]) + 1,
                           "created_at": utc_now(), **message}
                 session["messages"].append(record)
@@ -161,7 +178,10 @@ class AdminDiagnosticStore:
 
     @staticmethod
     def _summary(session: dict) -> dict:
-        return {key: session.get(key) for key in ("session_id", "created_at", "updated_at", "runtime_session_id")}
+        return {key: session.get(key) for key in (
+            "session_id", "created_at", "updated_at", "runtime_session_id",
+            "status", "closed_at", "close_reason",
+        )} | {"message_count": len(session.get("messages", []))}
 
     @staticmethod
     def _trace(data: dict, session: dict, event_type: str, status: str, actor: str, **extra) -> None:

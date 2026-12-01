@@ -42,6 +42,19 @@ class AdminDiagnosticStoreTests(unittest.TestCase):
         self.assertEqual(record["sequence"], 2)
         self.assertEqual(record["text"], "Retried response")
 
+    def test_closed_session_remains_readable_but_rejects_new_messages(self):
+        store = AdminDiagnosticStore()
+        data = {"sessions": {"s": {
+            "session_id": "s", "owner_id": "owner", "status": "active", "messages": [],
+            "development_event_ids": [],
+        }}, "development_log": [], "glyph_trace": []}
+        store._load = lambda: data
+        store._save = lambda value: None
+        store.close_session("s", "owner", "runtime session expired")
+        self.assertEqual(store.get_session("s", "owner")["status"], "closed")
+        with self.assertRaises(ValueError):
+            store.append_message("s", "owner", {"actor": "owner", "text": "late"})
+
 
 if __name__ == "__main__":
     unittest.main()

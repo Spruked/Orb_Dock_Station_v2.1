@@ -1,5 +1,41 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { diagnostics } from '../services/api';
+
+function timestampFor(item) {
+  return item?.at || item?.created_at || item?.timestamp || item?.captured_at || '';
+}
+
+function formatDate(value, fallback = 'Time unavailable') {
+  const parsed = Date.parse(value || '');
+  return Number.isNaN(parsed) ? fallback : new Date(parsed).toLocaleString();
+}
+
+function formatTime(value, fallback = 'Time unavailable') {
+  const parsed = Date.parse(value || '');
+  return Number.isNaN(parsed) ? fallback : new Date(parsed).toLocaleTimeString();
+}
+
+function normalizeMessage(item) {
+  return { ...item, role: item.actor || item.role, at: timestampFor(item) };
+}
+
+async function writeClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  const copied = document.execCommand('copy');
+  area.remove();
+  if (!copied) throw new Error('Clipboard access is unavailable in this browser context.');
+}
+
 export default function Diagnostics() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -10,6 +46,7 @@ export default function Diagnostics() {
     try { return JSON.parse(sessionStorage.getItem('orb-diagnostics-chat') || '[]'); } catch { return []; }
   });
   const [chatSessionId, setChatSessionId] = useState(() => sessionStorage.getItem('orb-diagnostics-chat-session') || '');
+  const [chatSessionStatus, setChatSessionStatus] = useState('active');
   const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatSessions, setChatSessions] = useState([]);
@@ -35,9 +72,17 @@ export default function Diagnostics() {
         if (preferred) {
           const session = await diagnostics.chatSession(preferred);
           setChatSessionId(preferred);
-          setChatMessages((session.messages || []).map(item => ({ ...item, role: item.actor || item.role })));
+          setChatSessionStatus(session.status || 'active');
+          setChatMessages((session.messages || []).map(normalizeMessage));
           const latest = [...(session.messages || [])].reverse().find(item => item.actor === 'cali');
-          if (latest) setChatProvider(`Provider/model: ${latest.provider || 'unknown'} / ${latest.model || 'unknown'}`);
+          if (latest) setChatProvider(`Provider/model: ${latest.provider || 'unavailable'} / ${latest.model || 'unavailable'}`);
+        }
+        else {
+          const created = await diagnostics.chatCreate();
+          setChatSessionId(created.session_id);
+          setChatSessionStatus(created.status || 'active');
+          setChatMessages([]);
+          setChatSessions([{ ...created, message_count: 0 }, ...sessions]);
         }
       } catch { /* telemetry remains usable if the durable chat store is unavailable */ }
     }
@@ -56,6 +101,17 @@ export default function Diagnostics() {
   const selected = sections.find(([section]) => section === activeSection)?.[0] || sections[0]?.[0] || '';
   const selectedMeasurements = selected ? data?.sections?.[selected] || {} : {};
   const contextCapturedAt = data?.collected_at || '';
+  async function createChatSession() {
+    setChatSessionId(''); setChatMessages([]); setChatRecords(null); setChatError('');
+    try {
+      const created = await diagnostics.chatCreate();
+      setChatSessionId(created.session_id);
+      setChatSessionStatus(created.status || 'active');
+      setChatMessages([]); setChatRecords(null); setChatError('');
+      const sessions = await diagnostics.chatSessions();
+      setChatSessions(sessions.sessions || []);
+    } catch (reason) { setChatError(String(reason)); }
+  }
   async function sendChat(event) {
     event?.preventDefault();
     const message = chatInput.trim();
@@ -73,8 +129,9 @@ export default function Diagnostics() {
         measurements: selectedMeasurements,
       }, chatAbort.current.signal);
       if (result.session_id && !chatSessionId) setChatSessionId(result.session_id);
-      setChatProvider(`Provider/model: ${result.provider || 'unknown'} / ${result.model || 'unknown'}`);
-      setChatMessages(current => [...current, { role: 'cali', text: result.text || 'CALI returned no diagnostic text.', at: result.captured_at || new Date().toISOString(), section: selected, capturedAt: contextCapturedAt, provider: result.provider, model: result.model }]);
+      setChatSessionStatus('active');
+      setChatProvider(`Provider/model: ${result.provider || 'unavailable'} / ${result.model || 'unavailable'}`);
+      setChatMessages(current => [...current, normalizeMessage({ role: 'cali', text: result.text || 'CALI returned no diagnostic text.', at: result.captured_at || new Date().toISOString(), section: selected, capturedAt: contextCapturedAt, provider: result.provider, model: result.model })]);
       const sessions = await diagnostics.chatSessions();
       setChatSessions(sessions.sessions || []);
     } catch (reason) {
@@ -90,9 +147,9 @@ export default function Diagnostics() {
     if (!id) return;
     try {
       const session = await diagnostics.chatSession(id);
-      setChatSessionId(id); setChatMessages((session.messages || []).map(item => ({ ...item, role: item.actor || item.role }))); setChatRecords(null); setChatError('');
+      setChatSessionId(id); setChatSessionStatus(session.status || 'active'); setChatMessages((session.messages || []).map(normalizeMessage)); setChatRecords(null); setChatError('');
       const latest = [...(session.messages || [])].reverse().find(item => item.actor === 'cali');
-      if (latest) setChatProvider(`Provider/model: ${latest.provider || 'unknown'} / ${latest.model || 'unknown'}`);
+      if (latest) setChatProvider(`Provider/model: ${latest.provider || 'unavailable'} / ${latest.model || 'unavailable'}`);
     } catch (reason) { setChatError(String(reason)); }
   }
   async function loadChatRecords(kind) {
@@ -105,13 +162,14 @@ export default function Diagnostics() {
   async function copyBrief() {
     try {
       const exported = chatSessionId ? await diagnostics.chatExport(chatSessionId) : null;
-      const transcript = chatMessages.map(item => `${item.role === 'owner' ? 'Owner' : 'CALI'} (${item.at})\n${item.text}`).join('\n\n');
+      const messages = exported?.session?.messages || chatMessages;
+      const transcript = messages.map(item => `${item.role === 'owner' || item.actor === 'owner' ? 'Owner' : item.role === 'system' || item.actor === 'system' ? 'System' : 'CALI'} (${formatDate(timestampFor(item))})\n${item.text || ''}`).join('\n\n');
       const context = selected ? `Current context: ${selected} captured ${contextCapturedAt || 'unknown'}\n\n` : '';
-      await navigator.clipboard?.writeText(exported ? JSON.stringify(exported, null, 2) : `${context}${transcript}`);
+      await writeClipboard(`${context}${transcript}` || 'No diagnostic conversation content is available.');
     } catch (reason) { setChatError(String(reason)); }
   }
   async function copyResponse(text) {
-    try { await navigator.clipboard?.writeText(text); }
+    try { await writeClipboard(text); }
     catch (reason) { setChatError(String(reason)); }
   }
   return <div className="p-6 diagnostics-workspace" style={{ width: '100%', maxWidth: 'none', boxSizing: 'border-box' }}>
@@ -126,7 +184,8 @@ export default function Diagnostics() {
       <h2 className="card-title">{section}</h2><div style={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', textAlign: 'left' }}><thead><tr><th aria-label="Health" /><th>Measurement</th><th>Value</th><th>Measured / age</th><th>Source</th></tr></thead>
       <tbody>{Object.entries(metrics).map(([key, item]) => {
-        const age = item.measured_at ? Math.max(0, (clock - Date.parse(item.measured_at)) / 1000) : null;
+        const measuredAt = item.measured_at ? Date.parse(item.measured_at) : NaN;
+        const age = Number.isNaN(measuredAt) ? null : Math.max(0, (clock - measuredAt) / 1000);
         const stale = age !== null && age > data.stale_after_seconds;
         const known = item.status === 'measured' && item.value !== null;
         const healthy = known && !stale && item.value !== false && item.value !== 'false' && item.value !== 'disabled';
@@ -135,7 +194,7 @@ export default function Diagnostics() {
           <td style={{ padding: '8px 6px', width: 28 }}><span className={`health-light ${healthy ? 'health-light-green' : 'health-light-red'}`} aria-label={healthy ? 'healthy' : 'not healthy'} /></td>
           <td style={{ padding: '8px 6px' }}>{key.replaceAll('_', ' ')}</td>
           <td>{!known ? 'unknown' : stale ? 'unknown (stale)' : typeof item.value === 'object' ? JSON.stringify(item.value) : String(item.value)}</td>
-          <td>{age === null ? 'unknown' : <>{new Date(item.measured_at).toLocaleString()} / {Math.floor(age)}s{stale && <div>Last value: {JSON.stringify(item.value)}</div>}</>}</td>
+          <td>{age === null ? 'unknown' : <>{new Date(measuredAt).toLocaleString()} / {Math.floor(age)}s{stale && <div>Last value: {JSON.stringify(item.value)}</div>}</>}</td>
           <td>{item.source}</td></tr>;
       })}</tbody></table></div></section>)}
     <section className="card diagnostics-chat" aria-label="CALI Admin Diagnostic Chat">
@@ -145,37 +204,37 @@ export default function Diagnostics() {
           <div className="text-xs text-muted" style={{ marginTop: 4 }}>Admin only · existing reasoning pathway · speech and execution disabled</div>
         </div>
         <div className="flex gap-2 items-center">
-          <select className="select" aria-label="Diagnostic session" value={chatSessionId} onChange={event => void reopenChat(event.target.value)}>
+          <select className="select" aria-label="Diagnostic session" value={chatSessionId} onChange={event => event.target.value ? void reopenChat(event.target.value) : void createChatSession()}>
             <option value="">New diagnostic session</option>
-            {chatSessions.map(session => <option key={session.session_id} value={session.session_id}>{new Date(session.updated_at).toLocaleString()} · {session.session_id.slice(0, 8)}</option>)}
+            {chatSessions.map(session => <option key={session.session_id} value={session.session_id}>{formatDate(session.updated_at)} · {session.status === 'closed' ? 'Closed · ' : ''}{session.session_id.slice(0, 8)}</option>)}
           </select>
-        <button className="btn btn-ghost" type="button" onClick={() => setChatCollapsed(value => !value)}>{chatCollapsed ? 'Expand' : 'Collapse'}</button>
+        <button className="btn btn-ghost" type="button" aria-expanded={!chatCollapsed} onClick={() => setChatCollapsed(value => !value)}>{chatCollapsed ? 'Expand' : 'Collapse'}</button>
         <button className="btn btn-ghost" type="button" onClick={() => void copyBrief()} disabled={!chatMessages.length}>Export / copy brief</button>
         </div>
       </div>
       {!chatCollapsed && <>
-      <div className="diagnostics-chat-context">
-        Context attached: {selected || 'none'}{contextCapturedAt ? `, captured ${new Date(contextCapturedAt).toLocaleTimeString()}` : ', no fresh snapshot'} · {chatProvider}
+          <div className="diagnostics-chat-context">
+        Context attached: {selected || 'none'}{contextCapturedAt ? `, captured ${formatTime(contextCapturedAt)}` : ', no fresh snapshot'} · {chatProvider} · Session: {chatSessionStatus}
       </div>
       <div className="diagnostics-chat-transcript" aria-live="polite">
         {!chatMessages.length && <div className="text-secondary">Ask CALI about the measurements, or paste analysis from GPT or Codex.</div>}
         {chatMessages.map((item, index) => <div className={`diagnostics-chat-message diagnostics-chat-${item.role}`} key={`${item.at}-${index}`}>
-          <div className="flex justify-between items-center text-xs text-muted"><span>{item.role === 'owner' ? 'Owner' : 'CALI'} · {new Date(item.at).toLocaleTimeString()}</span>{item.role === 'cali' && <button className="btn btn-ghost" type="button" onClick={() => void copyResponse(item.text)}>Copy</button>}</div>
+          <div className="flex justify-between items-center text-xs text-muted"><span>{item.role === 'owner' ? 'Owner' : item.role === 'system' ? 'System' : 'CALI'} · {formatTime(item.at)}</span>{item.role === 'cali' && <button className="btn btn-ghost" type="button" onClick={() => void copyResponse(item.text)}>Copy</button>}</div>
           <div style={{ whiteSpace: 'pre-wrap' }}>{item.text}</div>
-          {item.section && <div className="text-xs text-muted" style={{ marginTop: 6 }}>Context: {item.section} · {item.capturedAt ? new Date(item.capturedAt).toLocaleTimeString() : 'unknown'}</div>}
+          {item.section && <div className="text-xs text-muted" style={{ marginTop: 6 }}>Context: {item.section} · {item.capturedAt ? formatTime(item.capturedAt) : 'unknown'}</div>}
         </div>)}
         {chatBusy && <div className="text-secondary">CALI is analyzing the attached evidence…</div>}
       </div>
       {chatError && <div role="alert" className="text-warning" style={{ margin: '10px 0' }}>{chatError}</div>}
       <form onSubmit={sendChat}>
-        <textarea className="textarea" rows={5} maxLength={2000} value={chatInput} onChange={event => setChatInput(event.target.value)}
+          <textarea className="textarea" rows={5} maxLength={2000} value={chatInput} onChange={event => setChatInput(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendChat(event); } }}
-          placeholder="Ask CALI about diagnostics, or paste analysis from GPT or Codex…" disabled={chatBusy} />
+          placeholder={chatSessionStatus === 'closed' ? 'This diagnostic session is closed; select New diagnostic session.' : 'Ask CALI about diagnostics, or paste analysis from GPT or Codex…'} disabled={chatBusy || chatSessionStatus === 'closed'} />
         <div className="flex justify-between items-center" style={{ marginTop: 8 }}>
           <span className="text-xs text-muted">Enter to send · Shift+Enter for a new line · {chatInput.length}/2,000 characters</span>
           <div className="flex gap-2">
             {chatBusy && <button className="btn btn-ghost" type="button" onClick={cancelChat}>Cancel generation</button>}
-            <button className="btn btn-primary" type="submit" disabled={chatBusy || !chatInput.trim()}>Send</button>
+            <button className="btn btn-primary" type="submit" disabled={chatBusy || chatSessionStatus === 'closed' || !chatInput.trim()}>Send</button>
           </div>
         </div>
       </form>
