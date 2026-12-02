@@ -1,8 +1,33 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { appearance } from '../services/api';
 import { Lock, Upload, RotateCcw, Eye, Palette, Sun, Box, Image, Move, CheckCircle } from 'lucide-react';
 import caliOrbImage from '../assets/Cybernetic ORBS Assistant Orb.png';
 import PanelStatus from '../components/PanelStatus';
+
+// The Expression Mixer: every control has a real effect. Movement is applied by the Motion runtime,
+// expression by the desktop Orb's renderer, voice by how her replies are synthesized and played.
+const MIXER = [
+  ['movement', 'Movement', [
+    ['travel_speed', 'Travel speed', 40, 1200, 10, v => `${Math.round(v)} px/s`],
+    ['acceleration', 'Acceleration', 0.25, 4, 0.05, v => `${v.toFixed(2)}×`],
+    ['fluidity', 'Fluidity', 0, 1, 0.05, v => v.toFixed(2)],
+    ['pointer_dwell_s', 'Pointer dwell', 0, 60, 0.5, v => v === 0 ? 'until next instruction' : `${v.toFixed(1)} s`],
+  ]],
+  ['expression', 'Expression', [
+    ['shimmer', 'Shimmer', 0, 1, 0.05, v => v.toFixed(2)],
+    ['shake', 'Shake', 0, 1, 0.05, v => v.toFixed(2)],
+    ['shiver', 'Shiver', 0, 1, 0.05, v => v.toFixed(2)],
+    ['pulse_intensity', 'Pulse intensity', 0, 1, 0.05, v => v.toFixed(2)],
+    ['pulse_frequency_hz', 'Pulse frequency', 0.1, 4, 0.1, v => `${v.toFixed(1)} Hz`],
+    ['glow', 'Glow', 0, 1, 0.05, v => v.toFixed(2)],
+    ['dissolve', 'Dissolve', 0, 1, 0.05, v => v.toFixed(2)],
+  ]],
+  ['voice', 'Voice', [
+    ['speech_speed', 'Speech speed', 0.5, 2, 0.05, v => `${v.toFixed(2)}×`],
+    ['volume', 'Volume', 0, 1, 0.05, v => `${Math.round(v * 100)}%`],
+    ['pause_ms', 'Pause between segments', 0, 2000, 50, v => `${Math.round(v)} ms`],
+  ]],
+];
 
 export default function AppearanceMotion({ profileId }) {
   const [config, setConfig] = useState(null);
@@ -18,21 +43,60 @@ export default function AppearanceMotion({ profileId }) {
   const [desktopRevision, setDesktopRevision] = useState(null);
   const [desktopError, setDesktopError] = useState('');
   const [desktopNotice, setDesktopNotice] = useState('');
+  // Unsaved size edits. While true, the background refresh leaves the sliders alone.
+  const [desktopDirty, setDesktopDirty] = useState(false);
+  const desktopDirtyRef = useRef(false);
+  function markDesktopDirty(value) { desktopDirtyRef.current = value; setDesktopDirty(value); }
+  function editDesktop(patch) { setDesktop(current => ({ ...current, ...patch })); markDesktopDirty(true); }
+  // Saved presentation from the runtime (activation, restore, upload, save) replaces the sliders and clears unsaved state.
+  function applyPresentation(presentation) {
+    if (!presentation) return;
+    setDesktop(presentation.value); setDesktopRevision(presentation.entry_id); markDesktopDirty(false);
+  }
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!profileId) return;
     load(); loadDesktop();
-    const interval = setInterval(() => { load(); loadDesktop(); }, 2000);
+    // Background refresh picks up changes made elsewhere (the Orb, another window). It never
+    // replaces unsaved slider edits and does not flash the loading state.
+    const interval = setInterval(() => {
+      load({ background: true });
+      if (!desktopDirtyRef.current) loadDesktop({ background: true });
+    }, 2000);
     return () => clearInterval(interval);
   }, [profileId]);
 
-  async function loadDesktop() {
+  async function loadDesktop({ background = false } = {}) {
     try {
       const result = await appearance.desktopPreferences();
+      if (background && desktopDirtyRef.current) return;  // an edit started while the request was in flight
       setDesktop(result.value); setDesktopRevision(result.entry_id); setDesktopError('');
+      markDesktopDirty(false);
     } catch { setDesktopError('Presentation preferences unavailable. Check the Communication runtime and Vault.'); }
+  }
+
+  function editMixer(group, key, value) {
+    setDesktop(current => ({ ...current, expression: { ...current.expression,
+      [group]: { ...(current.expression?.[group] || {}), [key]: value } } }));
+    markDesktopDirty(true);
+  }
+
+  function describeApplied(result) {
+    const applied = result?.applied || {};
+    return applied.movement === 'applied' ? 'Saved in AIMS and applied: the Orb uses it now.'
+      : `Saved in AIMS. Movement will apply when the Motion runtime is reachable (${applied.reason || 'not reachable'}); expression and voice apply on the Orb within seconds.`;
+  }
+
+  async function resetMixer() {
+    setDesktopNotice(''); setDesktopError('');
+    try {
+      const { expression, ...plain } = desktop;
+      const result = await appearance.saveDesktopPreferences(profileId, plain, desktopRevision);
+      applyPresentation(result);
+      setDesktopNotice(`Expression Mixer reset to defaults. ${describeApplied(result)}`);
+    } catch { setDesktopError('Could not reset. Check Communication and Vault, then reload before retrying.'); }
   }
 
   async function saveDesktop() {
@@ -42,38 +106,51 @@ export default function AppearanceMotion({ profileId }) {
     }
     try {
       const result=await appearance.saveDesktopPreferences(profileId, desktop, desktopRevision);
-      setDesktop(result.value); setDesktopRevision(result.entry_id);
-      setDesktopNotice('Saved in AIMS. Orbot reads these settings when its Communication runtime is available.');
+      applyPresentation(result);
+      setDesktopNotice(describeApplied(result));
     } catch { setDesktopError('Could not save. Check Communication and Vault, then reload before retrying in case another edit was saved.'); }
   }
 
-  async function load() {
-    setLoading(true); setError('');
-    try { const data = await appearance.get(profileId); setConfig(data); setActiveSkinId(data.active_skin_id); setSkins(data.skins || []); setMotionState(data.motion_preview_state || 'idle'); }
+  async function load({ background = false } = {}) {
+    if (!background) { setLoading(true); setError(''); }
+    try { const data = await appearance.get(profileId); setConfig(data); setActiveSkinId(data.active_skin_id); setSkins(data.skins || []); setMotionState(data.motion_preview_state || 'idle'); if (background) setError(''); }
     catch (reason) { setError(String(reason)); }
-    finally { setLoading(false); }
+    finally { if (!background) setLoading(false); }
+  }
+
+  // Every action reports its failure on the page instead of failing silently.
+  async function attempt(label, action) {
+    setError('');
+    try { return await action(); }
+    catch (reason) { setError(`${label} failed: ${String(reason)}`); return undefined; }
   }
 
   async function saveAppearance(patch) {
-    if (!config || !profileId || error) return;
+    if (!config || !profileId) return;
     const updated = { ...config, ...patch };
-    await appearance.update(profileId, updated);
-    setConfig(updated);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 1500);
+    await attempt('Saving appearance', async () => {
+      await appearance.update(profileId, updated);
+      setConfig(updated);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    });
   }
 
   async function activateSkin(skinId) {
-    const activation = await appearance.activateSkin(profileId, skinId);
-    setActiveSkinId(skinId);
-    if (activation.presentation) { setDesktop(activation.presentation.value); setDesktopRevision(activation.presentation.entry_id); }
-    await load();
+    await attempt('Activating skin', async () => {
+      const activation = await appearance.activateSkin(profileId, skinId);
+      setActiveSkinId(skinId);
+      applyPresentation(activation.presentation);
+      await load();
+    });
   }
 
   async function restoreFactory() {
-    const restored = await appearance.restoreFactory(profileId);
-    if (restored.presentation) { setDesktop(restored.presentation.value); setDesktopRevision(restored.presentation.entry_id); }
-    await load();
+    await attempt('Restoring factory appearance', async () => {
+      const restored = await appearance.restoreFactory(profileId);
+      applyPresentation(restored.presentation);
+      await load();
+    });
   }
 
   async function createSkin() {
@@ -93,9 +170,11 @@ export default function AppearanceMotion({ profileId }) {
       size_scale: 1.0,
       decals: [],
     };
-    await appearance.createSkin(profileId, skin);
-    setNewSkinName('');
-    load();
+    await attempt('Creating skin', async () => {
+      await appearance.createSkin(profileId, skin);
+      setNewSkinName('');
+      await load();
+    });
   }
 
   async function uploadAndActivateSkin() {
@@ -107,7 +186,7 @@ export default function AppearanceMotion({ profileId }) {
       const fresh = await appearance.get(profileId);
       setConfig(fresh); setSkins(fresh.skins || []); setActiveSkinId(created.skin_id);
       const activation = await appearance.activateSkin(profileId, created.skin_id);
-      if (activation.presentation) { setDesktop(activation.presentation.value); setDesktopRevision(activation.presentation.entry_id); }
+      applyPresentation(activation.presentation);
       setNewSkinName(''); setSkinFile(null);
       setDesktopNotice('Skin saved and synchronized to the launched Orb, docked Orb, and preview.');
     } catch (reason) {
@@ -121,16 +200,18 @@ export default function AppearanceMotion({ profileId }) {
     const skin = skins.find(s => s.id === skinId);
     if (!skin) return;
     const updated = { ...skin, ...patch };
-    await appearance.updateSkin(profileId, skinId, updated);
-    setSkins(skins.map(s => s.id === skinId ? updated : s));
-    if (activeSkinId === skinId) {
-      setConfig({ ...config, active_skin_id: skinId });
-    }
+    await attempt('Saving skin', async () => {
+      await appearance.updateSkin(profileId, skinId, updated);
+      setSkins(current => current.map(s => s.id === skinId ? updated : s));
+      if (activeSkinId === skinId) setConfig(current => ({ ...current, active_skin_id: skinId }));
+    });
   }
 
   async function setMotionPreview(state) {
-    await appearance.setMotionPreview(profileId, state);
-    setMotionState(state);
+    await attempt('Setting motion preview', async () => {
+      await appearance.setMotionPreview(profileId, state);
+      setMotionState(state);
+    });
   }
 
   const activeSkin = skins.find(s => s.id === activeSkinId) || skins[0];
@@ -173,11 +254,28 @@ export default function AppearanceMotion({ profileId }) {
         {desktopNotice && <p role="status">{desktopNotice}</p>}
         {desktop && <div className="flex flex-col gap-3">
           {desktop.profile_id && desktop.profile_id !== profileId && <p className="text-xs text-muted">These are the currently active desktop settings from another profile. Saving associates them with this profile.</p>}
-          {[['standard_diameter','Standard size'],['minimum_diameter','Minimum size'],['maximum_diameter','Maximum size']].map(([key,label]) => <label key={key}>{label}: {desktop[key]} px <input type="range" min="65" max="180" value={desktop[key]} onChange={e=>setDesktop({...desktop,[key]:Number(e.target.value)})}/></label>)}
-          <label><input type="checkbox" checked={desktop.auto_resize} onChange={e=>setDesktop({...desktop,auto_resize:e.target.checked})}/> Automatic resizing</label>
-          <label>Resize smoothness: {desktop.resize_smoothness.toFixed(1)} <input type="range" min="0" max="1" step="0.1" value={desktop.resize_smoothness} onChange={e=>setDesktop({...desktop,resize_smoothness:Number(e.target.value)})}/></label>
-          <div><button className="btn btn-primary" onClick={saveDesktop}>Save desktop settings</button> <button className="btn btn-ghost" onClick={loadDesktop}>Reload saved settings</button></div>
+          {[['standard_diameter','Standard size'],['minimum_diameter','Minimum size'],['maximum_diameter','Maximum size']].map(([key,label]) => <label key={key}>{label}: {desktop[key]} px <input type="range" min="65" max="180" value={desktop[key]} onChange={e=>editDesktop({[key]:Number(e.target.value)})}/></label>)}
+          <label><input type="checkbox" checked={desktop.auto_resize} onChange={e=>editDesktop({auto_resize:e.target.checked})}/> Automatic resizing</label>
+          <label>Resize smoothness: {desktop.resize_smoothness.toFixed(1)} <input type="range" min="0" max="1" step="0.1" value={desktop.resize_smoothness} onChange={e=>editDesktop({resize_smoothness:Number(e.target.value)})}/></label>
+          <div><button className="btn btn-primary" onClick={saveDesktop}>Save desktop settings</button> <button className="btn btn-ghost" onClick={() => loadDesktop()}>{desktopDirty ? 'Discard changes' : 'Reload saved settings'}</button>{desktopDirty && <span className="text-xs text-warning" style={{ marginLeft: 8 }}>Unsaved changes</span>}</div>
         </div>}
+      </section>
+      <section className="card mb-4" aria-label="Expression Mixer">
+        <h2 className="card-title">Expression Mixer</h2>
+        <p className="text-xs text-muted">How CALI moves, looks and sounds on the desktop. Saved in AIMS with the desktop settings; Reset restores every default.</p>
+        {desktop?.expression && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 16 }}>
+          {MIXER.map(([group, title, controls]) => <div key={group} className="flex flex-col gap-2">
+            <div className="text-sm font-medium">{title}</div>
+            {controls.map(([key, label, min, max, step, show]) => {
+              const value = Number(desktop.expression?.[group]?.[key] ?? min);
+              return <label key={key} className="text-xs">{label}: <strong>{show(value)}</strong>
+                <input type="range" min={min} max={max} step={step} value={value} aria-label={label}
+                  onChange={e => editMixer(group, key, Number(e.target.value))} style={{ width: '100%' }} /></label>;
+            })}
+          </div>)}
+        </div>}
+        {desktop && !desktop.expression && <p className="text-xs text-muted">The Communication runtime did not report Expression Mixer settings.</p>}
+        <div style={{ marginTop: 10 }}><button className="btn btn-primary" onClick={saveDesktop} disabled={!desktop}>Save</button> <button className="btn btn-ghost" onClick={resetMixer} disabled={!desktop}>Reset to defaults</button>{desktopDirty && <span className="text-xs text-warning" style={{ marginLeft: 8 }}>Unsaved changes</span>}</div>
       </section>
       <p className="text-xs text-muted">The preview uses the same Orb artwork shown in the Docking Bay. Motion controls preview state only; the desktop Orb uses this fixed 2D artwork.</p>
 

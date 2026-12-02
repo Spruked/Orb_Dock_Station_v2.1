@@ -128,6 +128,11 @@ export const learning = {
   confirm: (itemId, note = '') => api(`/learning/development/${encodeURIComponent(itemId)}/confirm`, { method: 'POST', body: JSON.stringify({ note }) }),
   reject: (itemId, note = '') => api(`/learning/development/${encodeURIComponent(itemId)}/reject`, { method: 'POST', body: JSON.stringify({ note }) }),
   reflections: (limit = 20) => api(`/learning/reflections?${new URLSearchParams({ limit }).toString()}`),
+  seeds: () => api('/learning/seed'),
+  seed: (id) => api(`/learning/seed/${encodeURIComponent(id)}`),
+  stageSeed: (body) => api('/learning/seed', { method: 'POST', body: JSON.stringify(body) }),
+  authorizeSeed: (id, decisions) => api(`/learning/seed/${encodeURIComponent(id)}/authorize`, { method: 'POST', body: JSON.stringify({ decisions, confirm: true }) }),
+  rejectSeed: (id) => api(`/learning/seed/${encodeURIComponent(id)}/reject`, { method: 'POST', body: '{}' }),
 };
 
 export const intelligence = {
@@ -184,6 +189,13 @@ export const diagnostics = {
   chatDevelopmentLog: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/development-log`),
   chatGlyphTrace: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/glyph-trace`),
   chatExport: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/export`),
+  liveCapabilities: () => api('/diagnostics/live/capabilities'),
+  liveEvents: (after) => api(`/diagnostics/live/events?after=${Number(after) || 0}`),
+  liveTelemetry: () => api('/diagnostics/live/telemetry'),
+  liveSwitch: (id, enabled) => api(`/diagnostics/live/capabilities/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
+  liveGovernance: (policy) => api('/diagnostics/live/governance', { method: 'PUT', body: JSON.stringify(policy) }),
+  liveSettings: (settings) => api('/diagnostics/live/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+  chatLive: (id, after) => api(`/diagnostics/chat/${encodeURIComponent(id)}/live?after=${Number(after) || 0}`),
   health: () => api('/diagnostics/health'),
   pointer: () => api('/diagnostics/pointer'),
   recovery: () => api('/diagnostics/pointer/recovery', { method: 'POST' }),
@@ -192,8 +204,7 @@ export const diagnostics = {
 };
 
 export const statistics = {
-  list: (profileId) => api(`/statistics?profile_id=${profileId}`),
-  latest: (profileId) => api(`/statistics/latest?profile_id=${profileId}`),
+  measured: (days) => api(`/statistics${days ? `?days=${Number(days)}` : ''}`),
 };
 
 export const conversations = {

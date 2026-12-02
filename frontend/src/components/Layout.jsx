@@ -2,7 +2,7 @@ import React from 'react';
 import { 
   LayoutDashboard, Mic, Brain, Wrench, Palette, 
   BarChart3, Activity, MessageSquare, Shield,
-  Volume2, ChevronRight, Radio
+  Volume2, ChevronRight, Radio, Camera
 } from 'lucide-react';
 
 const navItems = [
@@ -10,6 +10,7 @@ const navItems = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'learning', label: 'Learning & Development', icon: Brain },
   { id: 'speech', label: 'Speech & Listening', icon: Volume2 },
+  { id: 'camera', label: 'Camera & Sensors', icon: Camera },
   { id: 'intelligence', label: 'Intelligence & Models', icon: Brain },
   { id: 'tools', label: 'Tools & Permissions', icon: Wrench },
   { id: 'appearance', label: 'Appearance & Motion', icon: Palette },

@@ -12,6 +12,8 @@ import Statistics from './panels/Statistics';
 import Diagnostics from './panels/Diagnostics';
 import Conversations from './panels/Conversations';
 import DockingBay from './panels/DockingBay';
+import DiagnosticChat from './components/DiagnosticChat';
+import CameraSensors from './panels/CameraSensors';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -47,6 +49,10 @@ function Login({ onLogin }) {
   );
 }
 
+// The detached conversation window shares the station's login and the chat session; it opens no
+// memory session of its own and loads no profile pages.
+const CONVERSATION_VIEW = new URLSearchParams(window.location.search).get('view') === 'conversation';
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [activePanel, setActivePanel] = useState('docking');
@@ -71,7 +77,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || CONVERSATION_VIEW) return;
     beginMemorySession().catch(() => {});
     let active = true;
     let retryTimer;
@@ -93,8 +99,17 @@ export default function App() {
 
   if (!user) return <Login onLogin={setUser} />;
 
+  // The detached conversation window: the same diagnostic chat session, on its own.
+  const query = new URLSearchParams(window.location.search);
+  if (CONVERSATION_VIEW) {
+    return <div className="p-4" style={{ height: '100vh', overflow: 'auto', boxSizing: 'border-box' }}>
+      <DiagnosticChat detached initialSessionId={query.get('session') || ''} />
+    </div>;
+  }
+
   const panels = {
     docking: <DockingBay />,
+    camera: <CameraSensors />,
     overview: <Overview onSelectProfile={setProfileId} activeProfile={profileId} />,
     learning: <LearningDevelopment />,
     speech: <SpeechListening profileId={profileId} />,

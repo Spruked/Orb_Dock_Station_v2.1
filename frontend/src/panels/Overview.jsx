@@ -1,6 +1,56 @@
 import React, { useState, useEffect } from 'react';
-import { profiles } from '../services/api';
-import { GitBranch, Upload, RotateCcw, AlertTriangle, CheckCircle } from 'lucide-react';
+import { profiles, diagnostics } from '../services/api';
+import { GitBranch, Upload, RotateCcw, AlertTriangle, CheckCircle, HelpCircle, XCircle } from 'lucide-react';
+
+const HEALTH_REFRESH_MS = 10000;
+
+// One measured reading: true / false from the runtime, or unknown when nothing was measured.
+function Reading({ label, value, yes, no, detail, falseIsNormal = false }) {
+  const known = value === true || value === false;
+  // falseIsNormal: a false reading that is an expected state, not a fault (the voice model loads on demand).
+  const Icon = !known ? HelpCircle : value ? CheckCircle : falseIsNormal ? HelpCircle : XCircle;
+  const tone = !known || (!value && falseIsNormal) ? 'text-muted' : value ? 'text-success' : 'text-danger';
+  return <div>
+    <div className="text-xs text-muted mb-2">{label}</div>
+    <div className={`flex items-center gap-2 ${tone}`}><Icon size={16} /> {!known ? 'Unknown' : value ? yes : no}</div>
+    {detail && <div className="text-xs text-muted" style={{ marginTop: 4 }}>{detail}</div>}
+  </div>;
+}
+
+function LiveReadings() {
+  const [health, setHealth] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true, timer;
+    async function load() {
+      try { const result = await diagnostics.health(); if (active) { setHealth(result); setError(''); } }
+      catch (reason) { if (active) setError(String(reason)); }
+      if (active) timer = setTimeout(load, HEALTH_REFRESH_MS);
+    }
+    void load();
+    return () => { active = false; clearTimeout(timer); };
+  }, []);
+  const model = health?.model || {};
+  const voice = health?.voice || {};
+  const measured = health?.measured_at ? new Date(health.measured_at).toLocaleTimeString() : null;
+  return <div className="card">
+    <div className="flex items-center" style={{ gap: 24, flexWrap: 'wrap' }}>
+      <Reading label="REASONING MODEL" value={model.reachable} yes="Reachable" no="Not reachable"
+        detail={model.provider ? `Provider: ${model.provider}${model.models?.length ? ` · ${model.models.join(', ')}` : ''}` : null} />
+      <div style={{ width: 1, height: 40, background: 'var(--color-border)' }} />
+      <Reading label="VOICE (TTS)" value={voice.tts_loaded} yes="Loaded" no="Not loaded yet (loads on first reply)" falseIsNormal
+        detail={voice.tts_model ? `${voice.tts_model}${voice.tts_device ? ` · ${voice.tts_device}` : ''}` : null} />
+      <div style={{ width: 1, height: 40, background: 'var(--color-border)' }} />
+      <Reading label="GOVERNANCE RUNTIME" value={health?.governance_connected} yes="Connected" no="Not connected" />
+      <div style={{ width: 1, height: 40, background: 'var(--color-border)' }} />
+      <Reading label="POINTER" value={health?.pointer?.confidence ?? undefined} detail={health?.pointer?.reason} />
+    </div>
+    <div className="text-xs text-muted" style={{ marginTop: 12 }}>
+      {error ? `Readings unavailable: ${error}` : health?.error ? health.error
+        : measured ? `Measured from the Communication runtime at ${measured}; refreshes every ${HEALTH_REFRESH_MS / 1000} seconds.` : 'Measuring…'}
+    </div>
+  </div>;
+}
 
 export default function Overview({ onSelectProfile, activeProfile }) {
   const [list, setList] = useState([]);
@@ -25,26 +75,33 @@ export default function Overview({ onSelectProfile, activeProfile }) {
   async function handleSelect(p) {
     setSelected(p);
     onSelectProfile(p.id);
-    const [d, v] = await Promise.all([
-      profiles.diff(p.id),
-      profiles.versions(p.id),
-    ]);
-    setDiff(d);
-    setVersions(v);
+    try {
+      const [d, v] = await Promise.all([
+        profiles.diff(p.id),
+        profiles.versions(p.id),
+      ]);
+      setDiff(d);
+      setVersions(v);
+    } catch (reason) { setError(`Profile history unavailable: ${String(reason)}`); }
   }
 
   async function handlePublish() {
-    setLoading(true);
-    await profiles.publish(selected.id, publishNote);
-    setPublishNote('');
-    await loadProfiles();
-    setLoading(false);
+    setLoading(true); setError('');
+    try {
+      await profiles.publish(selected.id, publishNote);
+      setPublishNote('');
+      await loadProfiles();
+    } catch (reason) { setError(`Publish failed: ${String(reason)}`); }
+    finally { setLoading(false); }
   }
 
   async function handleRestore(version) {
     if (!confirm(`Restore version ${version}?`)) return;
-    await profiles.restore(selected.id, version);
-    await loadProfiles();
+    setError('');
+    try {
+      await profiles.restore(selected.id, version);
+      await loadProfiles();
+    } catch (reason) { setError(`Restore failed: ${String(reason)}`); }
   }
 
   const current = selected || list[0];
@@ -65,7 +122,7 @@ export default function Overview({ onSelectProfile, activeProfile }) {
           </div>
         )}
       </div>
-      {error && <div className="card" role="status" style={{ marginBottom: 16 }}><strong>Offline / unavailable</strong><div className="text-secondary text-sm mt-1">{error}. Controls remain visible; protected changes require an authenticated service.</div></div>}
+      {error && <div className="card" role="status" style={{ marginBottom: 16 }}><strong>Unavailable</strong><div className="text-secondary text-sm mt-1">{error}</div></div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: 24 }}>
         <div className="card" style={{ padding: 12 }}>
@@ -85,6 +142,7 @@ export default function Overview({ onSelectProfile, activeProfile }) {
                 background: selected?.id === p.id ? 'rgba(124,58,237,0.1)' : 'transparent',
                 cursor: 'pointer',
                 marginBottom: 4,
+                color: 'var(--color-text)',
               }}
             >
               <div style={{ fontWeight: 500, fontSize: 13 }}>{p.display_name}</div>
@@ -94,28 +152,7 @@ export default function Overview({ onSelectProfile, activeProfile }) {
         </div>
 
         <div className="flex flex-col gap-4">
-          {current && (
-            <div className="card" style={{ display: 'flex', gap: 24, alignItems: 'center' }}>
-              <div>
-                <div className="text-xs text-muted mb-2">POINTER CONFIDENCE</div>
-                <div style={{ fontSize: 24, fontWeight: 700, color: 'white' }}>91%</div>
-              </div>
-              <div style={{ width: 1, height: 40, background: 'var(--color-border)' }} />
-              <div>
-                <div className="text-xs text-muted mb-2">MODEL REACHABILITY</div>
-                <div className="flex items-center gap-2 text-success">
-                  <CheckCircle size={16} /> Healthy
-                </div>
-              </div>
-              <div style={{ width: 1, height: 40, background: 'var(--color-border)' }} />
-              <div>
-                <div className="text-xs text-muted mb-2">VOICE REACHABILITY</div>
-                <div className="flex items-center gap-2 text-success">
-                  <CheckCircle size={16} /> Healthy
-                </div>
-              </div>
-            </div>
-          )}
+          <LiveReadings />
 
           {current && diff && (
             <div className="card">

@@ -1,78 +1,18 @@
-Orb_Dock_Station_v2.1/  (structure refreshed 2026-11-25)
-└───orb-dock-station_v2.1
-    │   docker-compose.yml
-    │   install.sh
-    │   README.md
-    │   tree.txt
-    │   
-    ├───backend
-    │   │   Dockerfile
-    │   │   requirements.txt
-    │   │   
-    │   └───app
-    │       │   main.py
-    │       │   models.py
-    │       │   __init__.py
-    │       │   
-    │       ├───core
-    │       │       config.py
-    │       │       security.py
-    │       │       __init__.py
-    │       │       
-    │       ├───routers
-    │       │       appearance.py
-    │       │       behavior.py
-    │       │       conversations.py
-    │       │       deployment.py
-    │       │       diagnostics.py
-    │       │       intelligence.py
-    │       │       live_test.py
-    │       │       profiles.py
-    │       │       speech.py
-    │       │       statistics.py
-    │       │       tools.py
-    │       │       try_it_live.py
-    │       │       __init__.py
-    │       │       
-    │       └───services
-    │               health_monitor.py
-    │               profile_service.py
-    │               stage_governor.py
-    │               __init__.py
-    │               
-    ├───desktop
-    │       main.js
-    │       package.json
-    │       preload.js
-    │       
-    └───frontend
-        │   Dockerfile
-        │   index.html
-        │   nginx.conf
-        │   package.json
-        │   vite.config.js
-        │   
-        ├───public
-        └───src
-            │   App.jsx
-            │   index.css
-            │   main.jsx
-            │   
-            ├───components
-            │       Layout.jsx
-            │       
-            ├───hooks
-            ├───panels
-            │       AppearanceMotion.jsx
-            │       BehaviorPersonality.jsx
-            │       Conversations.jsx
-            │       Diagnostics.jsx
-            │       IntelligenceModels.jsx
-            │       LiveTest.jsx
-            │       Overview.jsx
-            │       SpeechListening.jsx
-            │       Statistics.jsx
-            │       ToolsPermissions.jsx
-            │       
-            └───services
-                    api.js
+Dock Station repository structure snapshot, refreshed 2026-12-02.
+
+backend/app/                 authenticated loopback API and service adapters
+backend/app/routers/         diagnostics, learning, tools, docking and settings
+backend/tests/               live capability, learning and diagnostic integration tests
+desktop/                     Tauri host, docking lifecycle and native commands
+frontend/src/                operator UI and panels
+frontend/src/panels/         diagnostics, tools, learning and Camera & Sensors
+scripts/                     startup and registration helpers
+docs/                        operational contracts and verification notes
+
+Cross-repository boundary:
+  Dock owns operator presentation and authenticated control requests.
+  Orbot owns cognition, governance, memory, capability execution and OBSBOT hardware.
+  Camera controls call Orbot's governed hardware endpoint; Dock does not own camera state.
+
+Excluded: Git internals, dependencies, environments, caches, builds, logs,
+secrets, generated artifacts and live runtime data.

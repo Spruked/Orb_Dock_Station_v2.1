@@ -155,3 +155,60 @@ def owner_setup(req: OwnerSetup, owner=Depends(get_current_owner)):
     Dock never sees; this route only carries the owner's signed-in decision to the runtime.
     """
     return _runtime("/skg/owner/setup", {"approve_inculcation": req.approve_inculcation})
+
+
+# -- Seed files: untrusted content the owner offers CALI to learn from -------------------------------------
+class SeedUpload(BaseModel):
+    filename: str = Field(min_length=1, max_length=200)
+    content_base64: str = Field(min_length=1, max_length=7_000_000)
+    format: str | None = Field(default=None, max_length=12)
+    source: str | None = Field(default=None, max_length=300)
+
+
+class SeedDecision(BaseModel):
+    index: int = Field(ge=0, le=10000)
+    include: bool | None = None
+    kind: str | None = Field(default=None, max_length=20)
+
+
+class SeedAuthorization(BaseModel):
+    decisions: list[SeedDecision] = Field(default_factory=list, max_length=1000)
+    confirm: bool
+
+
+def _seed_route(import_id: str, suffix: str = "") -> str:
+    if not import_id or len(import_id) > 80:
+        raise HTTPException(400, "A seed import id is required")
+    return f"/seed/imports/{quote(import_id, safe='')}{suffix}"
+
+
+@router.post("/seed")
+def stage_seed(req: SeedUpload, owner=Depends(get_current_owner)):
+    """Stage a seed file for review. The runtime validates it, preserves the original in A.I.M.S. and proposes
+    a classification; nothing is learned until the owner authorizes it. Desktop imports only."""
+    return _runtime("/seed/imports", {**req.model_dump(exclude_none=True), "surface": "desktop"})
+
+
+@router.get("/seed")
+def list_seeds(owner=Depends(get_current_owner)):
+    return _runtime("/seed/imports")
+
+
+@router.get("/seed/{import_id}")
+def get_seed(import_id: str, owner=Depends(get_current_owner)):
+    return _runtime(_seed_route(import_id))
+
+
+@router.post("/seed/{import_id}/authorize")
+def authorize_seed(import_id: str, req: SeedAuthorization, owner=Depends(get_current_owner)):
+    if req.confirm is not True:
+        raise HTTPException(422, "Authorization must be confirmed explicitly")
+    who = str(owner.get("sub") or "owner")
+    return _runtime(_seed_route(import_id, "/authorize"),
+                    {"decisions": [d.model_dump(exclude_none=True) for d in req.decisions], "authorized_by": who,
+                     "confirm": True})
+
+
+@router.post("/seed/{import_id}/reject")
+def reject_seed(import_id: str, owner=Depends(get_current_owner)):
+    return _runtime(_seed_route(import_id, "/reject"), {"rejected_by": str(owner.get("sub") or "owner")})

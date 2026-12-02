@@ -36,7 +36,7 @@ def _live_conversation(profile_id: str | None) -> ConversationSession | None:
     return ConversationSession(
         session_id=live["session_id"],
         profile_id=profile_id or "orbot-desktop",
-        started_at=datetime.now(timezone.utc),
+        started_at=None,   # the runtime's live transcript carries no start time; never stamped with "now"
         turns=turns,
         live=True,
         context=latest.get("context") or {},
