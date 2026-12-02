@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { intelligence } from '../services/api';
 import { 
   Server, CheckCircle, XCircle, Zap, RotateCcw, 
@@ -16,8 +16,46 @@ export default function IntelligenceModels({ profileId }) {
   const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // Field edits are saved once typing pauses, not on every keystroke.
+  const [saveState, setSaveState] = useState({ status: 'idle', message: '' });
+  const configRef = useRef(null);
+  const saveTimer = useRef(null);
+  const SAVE_DELAY_MS = 800;
 
   useEffect(() => { if (profileId) load(); }, [profileId]);
+  useEffect(() => { configRef.current = config; }, [config]);
+  // Leaving the page with a pending edit saves it rather than dropping it.
+  useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); void persist(configRef.current); } }, [profileId]);
+
+  function invalidField(next) {
+    for (const lane of next?.lanes || []) {
+      for (const [field, value] of Object.entries(lane.config || {})) {
+        if (typeof value === 'number' && !Number.isFinite(value)) return `${lane.name}: ${field.replace(/_/g, ' ')} must be a number`;
+      }
+    }
+    return '';
+  }
+
+  async function persist(next) {
+    if (!next || !profileId) return false;
+    const problem = invalidField(next);
+    if (problem) { setSaveState({ status: 'invalid', message: `Not saved. ${problem}.` }); return false; }
+    setSaveState({ status: 'saving', message: 'Saving…' });
+    try {
+      await intelligence.update(profileId, next);
+      setSaveState({ status: 'saved', message: 'Saved.' });
+      return true;
+    } catch (reason) {
+      setSaveState({ status: 'failed', message: `Save failed: ${String(reason)}` });
+      return false;
+    }
+  }
+
+  function scheduleSave(next) {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    setSaveState({ status: 'pending', message: 'Unsaved changes…' });
+    saveTimer.current = setTimeout(() => { saveTimer.current = null; void persist(configRef.current); }, SAVE_DELAY_MS);
+  }
 
   async function load() {
     setLoading(true); setError('');
@@ -27,29 +65,38 @@ export default function IntelligenceModels({ profileId }) {
   }
 
   async function toggleLane(name) {
-    if (!config || error) return;
-    const lanes = config.lanes.map(l => 
+    if (!config) return;
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    const lanes = config.lanes.map(l =>
       l.name === name ? { ...l, enabled: !l.enabled } : l
     );
-    await intelligence.update(profileId, { ...config, lanes });
-    setConfig({ ...config, lanes });
+    const next = { ...config, lanes };
+    if (await persist(next)) setConfig(next);
   }
 
-  async function updateLaneConfig(name, field, value) {
-    if (!config || error) return;
+  function updateLaneConfig(name, field, value) {
+    if (!config) return;
     const lanes = config.lanes.map(l => {
       if (l.name === name) {
         return { ...l, config: { ...l.config, [field]: value } };
       }
       return l;
     });
-    await intelligence.update(profileId, { ...config, lanes });
-    setConfig({ ...config, lanes });
+    const next = { ...config, lanes };
+    configRef.current = next;
+    setConfig(next);
+    scheduleSave(next);
   }
 
   async function activateLane(name) {
-    await intelligence.activateLane(profileId, name);
-    setConfig({ ...config, active_lane: name });
+    setSaveState({ status: 'saving', message: 'Selecting lane…' });
+    try {
+      await intelligence.activateLane(profileId, name);
+      setConfig(current => ({ ...current, active_lane: name }));
+      setSaveState({ status: 'saved', message: `Selected ${name}.` });
+    } catch (reason) {
+      setSaveState({ status: 'failed', message: `Selecting ${name} failed: ${String(reason)}` });
+    }
   }
 
   async function runTest(name, type, request) {
@@ -65,10 +112,15 @@ export default function IntelligenceModels({ profileId }) {
   async function testResponse(name) { return runTest(name, 'response', intelligence.testLaneResponse); }
 
   async function restoreRecommended() {
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     setRestoring(true);
-    await intelligence.restoreRecommended(profileId);
-    await load();
-    setRestoring(false);
+    try {
+      await intelligence.restoreRecommended(profileId);
+      await load();
+      setSaveState({ status: 'saved', message: 'Recommended profile restored.' });
+    } catch (reason) {
+      setSaveState({ status: 'failed', message: `Restore failed: ${String(reason)}` });
+    } finally { setRestoring(false); }
   }
 
   const providers = [
@@ -88,13 +140,15 @@ export default function IntelligenceModels({ profileId }) {
       <div className="flex justify-between items-center mb-6">
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 600, marginBottom: 4 }}>Intelligence & Models</h1>
-          <p className="text-secondary">Saved model profiles. CALI uses NVIDIA Nemotron for reasoning; VoiceStudio remains the speech system.</p>
+          <p className="text-secondary">Saved model profiles. What CALI is actually using right now is measured under Runtime reasoning below.</p>
         </div>
         <button className="btn btn-ghost text-xs" onClick={restoreRecommended} disabled={restoring}>
           <RotateCcw size={12} /> Restore Recommended
         </button>
       </div>
       <PanelStatus hasData={Boolean(config)} loading={loading} error={error}>{null}</PanelStatus>
+      {saveState.message && <div role={saveState.status === 'failed' || saveState.status === 'invalid' ? 'alert' : 'status'}
+        className={`text-xs mb-4 ${saveState.status === 'failed' || saveState.status === 'invalid' ? 'text-danger' : 'text-muted'}`}>{saveState.message}</div>}
 
       {!config && <div className="card text-secondary">Model lanes, provider fields, endpoints, quantization, acceleration, limits, and test controls are unavailable until a saved intelligence profile is available. No model defaults have been invented.</div>}
 
@@ -107,7 +161,7 @@ export default function IntelligenceModels({ profileId }) {
           <div>
             <div className="text-sm font-medium">Selected profile lane: <span className="text-accent">{config.active_lane}</span></div>
             <div className="text-xs text-muted">
-              {gateway?.routing_status} &bull; {config.fallback_enabled ? 'Profile fallback configured' : 'No profile fallback'} 
+              {config.fallback_enabled ? 'Profile fallback configured' : 'No profile fallback'} 
               &bull; {config.deterministic_fallback ? 'Deterministic profile lane configured' : 'No deterministic profile lane'}
             </div>
           </div>
@@ -364,12 +418,14 @@ export default function IntelligenceModels({ profileId }) {
       {/* Gateway status */}
       {gateway && (
         <div className="card mt-4">
-          <div className="card-title mb-4">Gateway Status</div>
-          <div className="flex items-center gap-2 text-sm">
+          <div className="card-title mb-4">Runtime reasoning (measured)</div>
+          {gateway.runtime_reachable ? <div className="flex items-center gap-2 text-sm" style={{ flexWrap: 'wrap' }}>
             <Activity size={16} className="text-accent" />
-            Routing: <strong>{gateway.routing_status}</strong>
-            <span className="text-secondary">&bull; {gateway.lanes?.filter(l => l.healthy).length || 0}/{gateway.lanes?.length || 0} lanes healthy</span>
-          </div>
+            Provider: <strong>{gateway.provider ?? 'unknown'}</strong>
+            <span className="text-secondary">&bull; {gateway.connected === true ? 'Model reachable' : gateway.connected === false ? 'Model not reachable' : 'Reachability unknown'}</span>
+            {gateway.models?.length > 0 && <span className="text-secondary">&bull; {gateway.models.join(', ')}</span>}
+          </div> : <div className="text-sm text-secondary">Unknown: {gateway.error || 'Communication runtime unreachable'}.</div>}
+          {gateway.measured_at && <div className="text-xs text-muted" style={{ marginTop: 6 }}>Measured at {new Date(gateway.measured_at).toLocaleTimeString()}. The runtime chooses its model from its own settings; the lanes above are the saved profile.</div>}
         </div>
       )}</>}
     </div>

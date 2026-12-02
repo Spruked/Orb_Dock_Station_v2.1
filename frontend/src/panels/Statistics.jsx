@@ -5,15 +5,21 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recha
 export default function Statistics({ profileId }) {
   const [stats, setStats] = useState([]);
   const [tab, setTab] = useState('overview');
+  const [error, setError] = useState('');
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => { if (profileId) load(); }, [profileId]);
 
   async function load() {
-    const data = await statistics.list(profileId);
-    setStats(data);
+    setError('');
+    try { const data = await statistics.list(profileId); setStats(Array.isArray(data) ? data : []); }
+    catch (reason) { setError(String(reason)); }
+    finally { setLoaded(true); }
   }
 
-  if (!stats.length) return <div className="p-6 text-secondary">No statistics available.</div>;
+  if (error) return <div className="p-6"><div className="card" role="alert"><strong>Statistics unavailable</strong><div className="text-secondary text-sm mt-1">{error}</div><button className="btn btn-ghost mt-2" onClick={load}>Retry</button></div></div>;
+  if (!loaded) return <div className="p-6 text-secondary">Loading statistics…</div>;
+  if (!stats.length) return <div className="p-6 text-secondary">No statistics have been recorded. Nothing in this Desktop dock writes this record yet.</div>;
 
   const latest = stats[stats.length - 1];
   const chartData = stats.map(s => ({

@@ -124,11 +124,12 @@ html, body, #root {
   background: #dc2626;
 }
 .btn-success {
-  background: var(--color-success);
+  /* Its own green: --color-success is white by the theme's choice, which left this button white on white. */
+  background: #16a34a;
   color: white;
 }
 .btn-success:hover {
-  background: #16a34a;
+  background: #15803d;
 }
 .btn-ghost {
   background: transparent;
