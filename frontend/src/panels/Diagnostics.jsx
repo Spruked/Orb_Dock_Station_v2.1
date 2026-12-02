@@ -1,5 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { diagnostics } from '../services/api';
+import OperatorVoiceControls from '../components/OperatorVoiceControls';
+
+const LIVE_POLL_MS = 1500;
+// What happened to the spoken side of a reply, as the runtime recorded it.
+const PLAYBACK_LABEL = {
+  pending: 'Waiting to be spoken', played: 'Spoken by the Orb', by_requester: 'Spoken',
+  interrupted: 'Spoken, interrupted', cancelled: 'Not spoken (reply cancelled)',
+  not_spoken_voice_paused: 'Not spoken (voice paused)', failed: 'Not spoken (playback failed)',
+  expired: 'Not spoken (no Orb played it in time)', no_audio: 'Not spoken (no audio produced)',
+};
 
 function timestampFor(item) {
   return item?.at || item?.created_at || item?.timestamp || item?.captured_at || '';
@@ -54,6 +64,45 @@ export default function Diagnostics() {
   const [chatProvider, setChatProvider] = useState('Provider/model: awaiting response');
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const chatAbort = useRef(null);
+  const liveSeq = useRef(0);
+  const dockAudio = useRef(null);
+  const [playbackBySeq, setPlaybackBySeq] = useState({});
+  const [liveShared, setLiveShared] = useState(null);
+  // One conversation: turns spoken to the Orb (and typed elsewhere) appear here as they happen.
+  useEffect(() => {
+    if (!chatSessionId || chatSessionStatus !== 'active') return undefined;
+    let active = true, timer;
+    liveSeq.current = 0;
+    async function poll() {
+      try {
+        const result = await diagnostics.chatLive(chatSessionId, liveSeq.current);
+        if (!active) return;
+        liveSeq.current = result.latest_seq || liveSeq.current;
+        setLiveShared(Boolean(result.shared));
+        if (result.messages?.length) setChatMessages(current => [...current, ...result.messages.map(normalizeMessage)]);
+        if (result.playback?.length) setPlaybackBySeq(current => {
+          const next = { ...current };
+          for (const item of result.playback) next[item.seq] = item.playback;
+          return next;
+        });
+      } catch { if (active) setLiveShared(null); }
+      if (active) timer = setTimeout(poll, LIVE_POLL_MS);
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [chatSessionId, chatSessionStatus]);
+  // With no Orb running, the Dock speaks her reply itself so she is always heard.
+  function playInDock(audioWav) {
+    try {
+      dockAudio.current?.pause();
+      const bytes = Uint8Array.from(atob(audioWav), char => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      const audio = new Audio(url);
+      dockAudio.current = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      void audio.play().catch(reason => setChatError(`The Dock could not play her reply: ${String(reason)}`));
+    } catch (reason) { setChatError(`The Dock could not play her reply: ${String(reason)}`); }
+  }
   useEffect(() => {
     let active = true, timer;
     async function load() {
@@ -131,7 +180,10 @@ export default function Diagnostics() {
       if (result.session_id && !chatSessionId) setChatSessionId(result.session_id);
       setChatSessionStatus('active');
       setChatProvider(`Provider/model: ${result.provider || 'unavailable'} / ${result.model || 'unavailable'}`);
-      setChatMessages(current => [...current, normalizeMessage({ role: 'cali', text: result.text || 'CALI returned no diagnostic text.', at: result.captured_at || new Date().toISOString(), section: selected, capturedAt: contextCapturedAt, provider: result.provider, model: result.model })]);
+      setChatMessages(current => [...current, normalizeMessage({ role: 'cali', text: result.text || 'CALI returned no diagnostic text.', at: result.captured_at || new Date().toISOString(), section: selected, capturedAt: contextCapturedAt, provider: result.provider, model: result.model, origin: 'typed', spoken_by: result.spoken_by, speech_error: result.speech_error, runtime_turn_seq: result.presentation?.seq })]);
+      if (result.presentation?.seq) setPlaybackBySeq(current => ({ ...current, [result.presentation.seq]: result.presentation.playback }));
+      if (result.audio_wav) playInDock(result.audio_wav);
+      if (result.speech_error) setChatError(`Her text is complete, but speech failed: ${result.speech_error}`);
       const sessions = await diagnostics.chatSessions();
       setChatSessions(sessions.sessions || []);
     } catch (reason) {
@@ -201,7 +253,8 @@ export default function Diagnostics() {
       <div className="card-header">
         <div>
           <h2 className="card-title">CALI Admin Diagnostic Chat</h2>
-          <div className="text-xs text-muted" style={{ marginTop: 4 }}>Admin only · existing reasoning pathway · speech and execution disabled</div>
+          <div className="text-xs text-muted" style={{ marginTop: 4 }}>Admin only · she answers in text and voice, docked or released · {liveShared === true ? 'one conversation with what you say to the Orb' : liveShared === false ? 'no Orb running: the Dock speaks her replies' : 'Orb state unknown'} · execution off</div>
+          <div style={{ marginTop: 8 }}><OperatorVoiceControls compact /></div>
         </div>
         <div className="flex gap-2 items-center">
           <select className="select" aria-label="Diagnostic session" value={chatSessionId} onChange={event => event.target.value ? void reopenChat(event.target.value) : void createChatSession()}>
@@ -219,7 +272,7 @@ export default function Diagnostics() {
       <div className="diagnostics-chat-transcript" aria-live="polite">
         {!chatMessages.length && <div className="text-secondary">Ask CALI about the measurements, or paste analysis from GPT or Codex.</div>}
         {chatMessages.map((item, index) => <div className={`diagnostics-chat-message diagnostics-chat-${item.role}`} key={`${item.at}-${index}`}>
-          <div className="flex justify-between items-center text-xs text-muted"><span>{item.role === 'owner' ? 'Owner' : item.role === 'system' ? 'System' : 'CALI'} · {formatTime(item.at)}</span>{item.role === 'cali' && <button className="btn btn-ghost" type="button" onClick={() => void copyResponse(item.text)}>Copy</button>}</div>
+          <div className="flex justify-between items-center text-xs text-muted"><span>{item.role === 'owner' ? 'Owner' : item.role === 'system' ? 'System' : 'CALI'} · {formatTime(item.at)}{item.origin === 'voice' ? ' · spoken to the Orb' : item.origin && item.origin !== 'typed' ? ` · from ${item.origin}` : ''}{item.role === 'cali' && (item.runtime_turn_seq ? ` · ${(playbackBySeq[item.runtime_turn_seq] === 'by_requester' && item.spoken_by === 'dock' ? 'Spoken by the Dock' : PLAYBACK_LABEL[playbackBySeq[item.runtime_turn_seq]]) || (item.spoken_by === 'dock' ? 'Spoken by the Dock' : item.spoken_by === 'orb' ? 'Sent to the Orb to speak' : 'Speech status unknown')}` : item.speech_error ? ' · Not spoken (speech failed)' : '')}</span>{item.role === 'cali' && <button className="btn btn-ghost" type="button" onClick={() => void copyResponse(item.text)}>Copy</button>}</div>
           <div style={{ whiteSpace: 'pre-wrap' }}>{item.text}</div>
           {item.section && <div className="text-xs text-muted" style={{ marginTop: 6 }}>Context: {item.section} · {item.capturedAt ? formatTime(item.capturedAt) : 'unknown'}</div>}
         </div>)}

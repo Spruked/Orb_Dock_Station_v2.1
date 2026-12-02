@@ -184,6 +184,7 @@ export const diagnostics = {
   chatDevelopmentLog: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/development-log`),
   chatGlyphTrace: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/glyph-trace`),
   chatExport: (id) => api(`/diagnostics/chat/${encodeURIComponent(id)}/export`),
+  chatLive: (id, after) => api(`/diagnostics/chat/${encodeURIComponent(id)}/live?after=${Number(after) || 0}`),
   health: () => api('/diagnostics/health'),
   pointer: () => api('/diagnostics/pointer'),
   recovery: () => api('/diagnostics/pointer/recovery', { method: 'POST' }),

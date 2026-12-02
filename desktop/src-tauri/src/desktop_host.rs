@@ -82,7 +82,8 @@ async fn voice_status() -> Result<serde_json::Value,String> {
 }
 #[tauri::command]
 async fn voice_control(app:tauri::AppHandle, action:String)->Result<String,String> {
-    if !matches!(action.as_str(),"start"|"pause"|"cancel"|"refresh_devices") {return Err("Unknown voice control".into());}
+    // mute/unmute: operator microphone mute. She stops hearing; she still speaks and texts.
+    if !matches!(action.as_str(),"start"|"pause"|"cancel"|"refresh_devices"|"mute"|"unmute") {return Err("Unknown voice control".into());}
     tauri::async_runtime::spawn_blocking(move ||peer(&format!("/voice/{action}"),true,&app.state::<Lifecycle>())).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]

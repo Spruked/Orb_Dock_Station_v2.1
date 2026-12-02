@@ -16,15 +16,29 @@ class VaultClient:
         self.endpoint = "http://127.0.0.1:16521"
         self.revisions = threading.local()
 
-    def call(self, route, payload=None):
+    def call(self, route, payload=None, *, timeout=None, pass_through=False):
+        """Call the Communication runtime.
+
+        timeout: seconds; a conversation that is spoken in full can take minutes.
+        pass_through: report the runtime's own status and detail (e.g. 429 busy) instead of the generic
+        Vault message, for conversation routes where that detail is what the operator needs.
+        """
         try:
             token = self.token_path.read_text(encoding="utf-8").strip()
             request = Request(self.endpoint + route,
                 data=None if payload is None else json.dumps(payload, default=str).encode(),
                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-            with urlopen(request, timeout=300 if route == "/voice/synthesize" else 15) as response:
+            limit = timeout if timeout is not None else (300 if route == "/voice/synthesize" else 15)
+            with urlopen(request, timeout=limit) as response:
                 return json.load(response)
         except HTTPError as error:
+            if pass_through:
+                try:
+                    body = json.loads(error.read().decode("utf-8"))
+                    detail = body.get("detail", body) if isinstance(body, dict) else body
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                    detail = f"Communication runtime returned HTTP {error.code}"
+                raise HTTPException(error.code, detail) from error
             if error.code == 409:
                 try:
                     body = json.loads(error.read().decode("utf-8"))
@@ -33,7 +47,9 @@ class VaultClient:
                     detail = "AIMS write conflict"
                 raise HTTPException(409, detail) from error
             raise HTTPException(503, "Qwen3-TTS synthesis failed or timed out; check voice diagnostics" if route.startswith("/voice/") else "AIMS Vault unavailable or write conflicted; no local fallback was used") from error
-        except Exception:
+        except Exception as error:
+            if pass_through:
+                raise HTTPException(503, f"Communication runtime unreachable ({type(error).__name__})") from error
             raise HTTPException(503, "Qwen3-TTS synthesis failed or timed out; check voice diagnostics" if route.startswith("/voice/") else "AIMS Vault unavailable or write conflicted; no local fallback was used")
 
     def read(self, name, default=None):
