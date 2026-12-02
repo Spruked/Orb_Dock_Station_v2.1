@@ -138,6 +138,11 @@ async fn diagnostics_window(app:tauri::AppHandle, action:String)->Result<(),Stri
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
+async fn obsbot_command(app:tauri::AppHandle, command:String, payload:serde_json::Value)->Result<serde_json::Value,String> {
+    if !matches!(command.as_str(),"status"|"devices"|"stop"|"gimbal"|"zoom"|"tracking"|"gesture") { return Err("Unknown OBSBOT command".into()); }
+    tauri::async_runtime::spawn_blocking(move ||peer_json("/hardware/obsbot",&serde_json::json!({"command":command,"payload":payload}),&app.state::<Lifecycle>()).and_then(|body|serde_json::from_str(&body).map_err(|e|e.to_string()))).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
 fn startup_status(app:tauri::AppHandle)->serde_json::Value {app.state::<Lifecycle>().status()}
 #[tauri::command]
 fn retry_startup(app:tauri::AppHandle)->Result<(),String> {app.state::<Lifecycle>().start()}
@@ -147,7 +152,7 @@ pub fn run(_role:Role) {
     let launch_id=format!("{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos());
     let report=root.join(".local").join(format!("lifecycle-{launch_id}.json"));
     tauri::Builder::default().manage(Lifecycle{launch_id:launch_id.clone(),root,report,child:Mutex::new(None)})
-        .invoke_handler(tauri::generate_handler![peer_status,dock_orbot,undock_orbot,startup_status,retry_startup,voice_status,voice_control,presentation_control,set_microphone,diagnostics_window])
+        .invoke_handler(tauri::generate_handler![peer_status,dock_orbot,undock_orbot,startup_status,retry_startup,voice_status,voice_control,presentation_control,set_microphone,diagnostics_window,obsbot_command])
         .setup(move |app| {
             let show=MenuItem::with_id(app,"show","Show Dock Station",true,None::<&str>)?;
             let release_item=MenuItem::with_id(app,"release","Launch Orbot",true,None::<&str>)?;
