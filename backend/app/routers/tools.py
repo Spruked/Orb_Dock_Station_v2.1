@@ -9,13 +9,8 @@ from app.core.security import decode_token
 
 router = APIRouter(prefix="/tools", tags=["Tools & Permissions"])
 
-RUNTIME_TOOL_METADATA = {
-    "research.public_json": {"name": "Public Research", "description": "Owner-authenticated read-only public JSON research.", "category": "Research"},
-    "morbs.research_and_diagnostics": {"name": "Research & Diagnostics Plans", "description": "Governed research and diagnostic plans; execution remains disabled.", "category": "Research"},
-    "pointer.desktop_guidance": {"name": "Desktop Pointer Guidance", "description": "Presentation guidance only; no click, typing, or execution.", "category": "Desktop"},
-    "aims.vault_memory": {"name": "AIMS Vault Memory", "description": "Existing host memory writer for durable, provenance-preserving retention.", "category": "Memory"},
-    "viv.relationships_and_dossiers": {"name": "VIV Relationships & Dossiers", "description": "VIV relationship and dossier integration surface.", "category": "VIV"},
-}
+CLASS_CATEGORY = {"observe": "Perception", "present": "Presence and pointing", "act": "Interaction and navigation",
+                  "communicate": "Communication", "remember": "Memory"}
 
 GOOGLE_INTEGRATIONS = [
     {
@@ -86,59 +81,45 @@ async def get_tool_inventory(profile_id: str, owner=Depends(get_current_owner)) 
     configured = {item.id: item for item in p.tools}
     runtime_error = ""
     try:
-        runtime_snapshot = vault_client.call("/capabilities")
+        runtime_snapshot = vault_client.call("/capabilities?probe=false")
     except HTTPException as error:
         runtime_snapshot = {"capabilities": []}
         runtime_error = str(error.detail)
-    runtime_capabilities = runtime_snapshot.get("capabilities", []) if isinstance(runtime_snapshot, dict) else []
-    runtime_by_id = {
-        str(item.get("id")): item for item in runtime_capabilities
-        if isinstance(item, dict) and item.get("id")
-    }
-
-    catalog: Dict[str, Dict[str, Any]] = {}
-    for raw_item in runtime_capabilities + GOOGLE_INTEGRATIONS:
-        item = {**RUNTIME_TOOL_METADATA.get(str(raw_item.get("id")), {}), **raw_item} if isinstance(raw_item, dict) else raw_item
-        if not isinstance(item, dict) or not item.get("id"):
-            continue
-        catalog.setdefault(str(item["id"]), item)
-    for item in p.tools:
-        catalog.setdefault(item.id, {
-            "id": item.id,
-            "name": item.name,
-            "description": item.description,
-            "category": item.category,
-            "requires_approval": item.requires_approval,
-            "limitations": ["not_registered_in_live_runtime"],
-        })
-
+    runtime_by_id = {str(item.get("id")): item for item in runtime_snapshot.get("capabilities", [])
+                     if isinstance(item, dict) and item.get("id")}
     inventory = []
-    for tool_id, item in catalog.items():
+    for tool_id, runtime in runtime_by_id.items():
         saved = configured.get(tool_id)
-        runtime = runtime_by_id.get(tool_id)
         inventory.append({
-            "id": tool_id,
-            "name": saved.name if saved else item.get("name", tool_id),
-            "description": saved.description if saved else item.get("description", ""),
-            "category": saved.category if saved else item.get("category", "general"),
-            "requires_approval": saved.requires_approval if saved else bool(item.get("requires_approval", True)),
-            "enabled": saved.enabled if saved else False,
-            "profile_configured": saved is not None,
-            "wired": runtime is not None,
-            "runtime_status": runtime.get("status") if runtime else "not_wired",
-            "readiness": runtime.get("readiness", {}) if runtime else {},
-            "authority": runtime.get("authority") if runtime else "none",
-            "limitations": list(dict.fromkeys((runtime or {}).get("limitations", []) + item.get("limitations", []))),
-            "source": "live_runtime" if runtime else "known_integration_or_profile",
+            "id": tool_id, "name": runtime.get("name", tool_id), "description": runtime.get("purpose", ""),
+            "category": CLASS_CATEGORY.get(runtime.get("class"), "General"),
+            "requires_approval": True, "requestable": runtime.get("requestable", True),
+            "enabled": bool(saved.enabled) if saved else False, "profile_configured": saved is not None,
+            "wired": bool(runtime.get("wired")),
+            "runtime_status": ("status only" if not runtime.get("requestable", True) else
+                               "available" if runtime.get("available") else
+                               "not wired" if not runtime.get("wired") else "switched off"),
+            "readiness": runtime.get("live") or {}, "authority": (runtime.get("governance") or {}).get("authority"),
+            "limitations": [runtime.get("boundaries")] if runtime.get("boundaries") else [],
+            "source": "live_runtime",
         })
+    for item in GOOGLE_INTEGRATIONS:
+        saved = configured.get(item["id"])
+        inventory.append({**{k: item[k] for k in ("id", "name", "description", "category", "requires_approval")},
+                          "requestable": True, "enabled": bool(saved.enabled) if saved else False,
+                          "profile_configured": saved is not None, "wired": False, "runtime_status": "not wired",
+                          "readiness": {}, "authority": None, "limitations": item["limitations"],
+                          "source": "known_integration"})
     inventory.sort(key=lambda item: (str(item["category"]).lower(), str(item["name"]).lower()))
     return {
         "profile_id": profile_id,
+        "enforced_profile_id": runtime_snapshot.get("profile_id"),
         "tools": inventory,
         "runtime_connected": not runtime_error,
         "runtime_error": runtime_error,
         "execution_authority": False,
-        "note": "Profile toggles are saved settings only. Wired status comes from the live Orbot capability registry; not-wired tools cannot execute.",
+        "note": "Switches here are enforced by CALI's runtime for the profile in force. Every request she makes "
+                "still passes Core-4 and Hard Admission in the governance runtime.",
     }
 
 @router.get("/{profile_id}/stage/{stage}")

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { diagnostics } from '../services/api';
 import OperatorVoiceControls from '../components/OperatorVoiceControls';
+import LiveTestControls from '../components/LiveTestControls';
 
 const LIVE_POLL_MS = 1500;
 // What happened to the spoken side of a reply, as the runtime recorded it.
@@ -226,6 +227,7 @@ export default function Diagnostics() {
   }
   return <div className="p-6 diagnostics-workspace" style={{ width: '100%', maxWidth: 'none', boxSizing: 'border-box' }}>
     <h1>Diagnostics</h1><p className="text-secondary">Measured evidence and explicit unknowns. Refreshes every five seconds.</p>
+    <LiveTestControls />
     {error && <p role="alert">{error}</p>}{!data && <p>Measurements: unknown</p>}
     {sections.length > 0 && <div className="diagnostic-tabs" role="tablist" aria-label="Diagnostic sections">
       {sections.map(([section]) => <button key={section} role="tab" aria-selected={selected === section}

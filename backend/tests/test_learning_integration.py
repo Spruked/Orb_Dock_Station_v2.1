@@ -35,6 +35,7 @@ import uvicorn  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from runtime.communication import service  # noqa: E402
+from runtime.communication import memory as runtime_memory  # noqa: E402
 from runtime.communication.tests.skg_isolation import isolate_skg, restore_skg  # noqa: E402
 from runtime.learning_runtime import learning_runtime  # noqa: E402
 
@@ -69,7 +70,8 @@ def setUpModule():
         time.sleep(0.05)
     _original.update(endpoint=vault_client.endpoint, token_path=vault_client.token_path)
     vault_client.endpoint = f"http://127.0.0.1:{port}"
-    vault_client.token_path = Path(os.environ["ORBOT_VAULT_TOKEN_FILE"])
+    # The credential the runtime actually issues (fixed when its memory module was first imported).
+    vault_client.token_path = Path(runtime_memory.token_path)
     service.dock_token()                             # the runtime issues the shared Dock token, as at startup
 
 
