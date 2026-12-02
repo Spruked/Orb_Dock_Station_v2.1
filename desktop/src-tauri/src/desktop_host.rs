@@ -108,6 +108,12 @@ async fn set_microphone(app:tauri::AppHandle, device_id:String, label:String)->R
             .json(&serde_json::json!({"device_id":device_id,"label":label})).send().and_then(|r|r.error_for_status()).map(|_|()).map_err(|e|e.to_string())
     }).await.map_err(|e|e.to_string())?
 }
+#[tauri::command]
+async fn obsbot_command(app:tauri::AppHandle, command:String, payload:serde_json::Value)->Result<serde_json::Value,String> {
+    if !matches!(command.as_str(),"status"|"devices"|"stop"|"gimbal"|"zoom"|"tracking"|"gesture") { return Err("Unknown OBSBOT command".into()); }
+    tauri::async_runtime::spawn_blocking(move || peer_json("/hardware/obsbot", &serde_json::json!({"command":command,"payload":payload}), &app.state::<Lifecycle>())
+        .and_then(|body| serde_json::from_str(&body).map_err(|e| e.to_string()))).await.map_err(|e| e.to_string())?
+}
 // The detachable conversation: the same diagnostic chat session in its own native window that can be
 // moved, resized, kept on top of other windows, and reattached to the Diagnostics page.
 const CONVERSATION:&str="conversation";
@@ -150,7 +156,7 @@ pub fn run(_role:Role) {
     let launch_id=format!("{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos());
     let report=root.join(".local").join(format!("lifecycle-{launch_id}.json"));
     tauri::Builder::default().manage(Lifecycle{launch_id:launch_id.clone(),root,report,child:Mutex::new(None)})
-        .invoke_handler(tauri::generate_handler![peer_status,dock_orbot,undock_orbot,startup_status,retry_startup,voice_status,voice_control,presentation_control,set_microphone,detach_conversation,conversation_detached,conversation_always_on_top,reattach_conversation])
+        .invoke_handler(tauri::generate_handler![peer_status,dock_orbot,undock_orbot,startup_status,retry_startup,voice_status,voice_control,presentation_control,set_microphone,obsbot_command,detach_conversation,conversation_detached,conversation_always_on_top,reattach_conversation])
         .setup(move |app| {
             let show=MenuItem::with_id(app,"show","Show Dock Station",true,None::<&str>)?;
             let release_item=MenuItem::with_id(app,"release","Launch Orbot",true,None::<&str>)?;

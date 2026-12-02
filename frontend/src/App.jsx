@@ -13,6 +13,7 @@ import Diagnostics from './panels/Diagnostics';
 import Conversations from './panels/Conversations';
 import DockingBay from './panels/DockingBay';
 import DiagnosticChat from './components/DiagnosticChat';
+import CameraSensors from './panels/CameraSensors';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -108,6 +109,7 @@ export default function App() {
 
   const panels = {
     docking: <DockingBay />,
+    camera: <CameraSensors />,
     overview: <Overview onSelectProfile={setProfileId} activeProfile={profileId} />,
     learning: <LearningDevelopment />,
     speech: <SpeechListening profileId={profileId} />,
