@@ -58,6 +58,17 @@ not seeded, and simulated execution endpoints are not mounted.
 The imported owner login is still a development authentication implementation.
 Keep the backend on loopback and harden credentials before wider deployment.
 Start it with `backend/.venv/Scripts/python -m uvicorn app.main:app --app-dir
+
+## Desktop ORBS integration
+
+Dock Station is the authenticated operator window into Orbot. It owns presentation, docking lifecycle and control
+requests; Orbot owns CALI's cognition, governance, memory and hardware execution. The Camera & Sensors panel sends
+OBSBot commands through Orbot's governed hardware endpoint and exposes connection/permission state without creating
+a parallel camera authority. The detachable Diagnostics window preserves one conversation session and transcript.
+
+The v3 Windows integration is verified in the repository's development branch. See `DEVLOG.md` for the actual test
+results and `tree.txt` for the current ownership boundary. Secrets, live databases and generated build output remain
+outside version control.
 backend --host 127.0.0.1 --port 8000`. The local environment was verified with
 bcrypt 3.2.2 for passlib compatibility.
 
