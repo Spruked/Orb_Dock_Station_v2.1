@@ -1,17 +1,16 @@
 """Live Test — real-time ORB testing environment"""
-import uuid
 from datetime import datetime
 from typing import Dict, Any
 from fastapi import APIRouter, HTTPException, Depends, Header, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
-from app.models import LiveTestSession, LiveTestControl, ProfileState
+from app.models import LiveTestControl
 from app.services.profile_service import profile_service
 from app.core.security import decode_token
 from app.services.vault_client import vault_client
 
 router = APIRouter(prefix="/live-test", tags=["Live Test"])
 
-# In-memory session store (production: Redis)
+# Real runtime sessions opened from this page (the runtime owns their content).
 _sessions: Dict[str, dict] = {}
 
 class VisitorSpeechRequest(BaseModel):
@@ -26,38 +25,9 @@ def get_current_owner(authorization: str = Header(None)):
         raise HTTPException(status_code=401, detail="Invalid token")
     return payload
 
-def _create_session(profile_id: str) -> dict:
-    session = {
-        "session_id": str(uuid.uuid4()),
-        "profile_id": profile_id,
-        "url": "http://localhost:3000",
-        "route": "/",
-        "status": "idle",
-        "started_at": datetime.utcnow().isoformat(),
-        "microphone_allowed": False,
-        "speaker_active": False,
-        "muted": False,
-        "mobile_simulation": False,
-        "current_stage": "preflight",
-        "detected_intent": None,
-        "confidence": 0.0,
-        "latency_ms": 0,
-        "active_lane": "universal",
-        "pointer_target": None,
-        "transcript": [],
-        "allowed_actions": ["greet", "introduce", "site_world", "pointer_plot"],
-        "tool_calls": [],
-        "events": [{"event": "session_created", "at": datetime.utcnow().isoformat()}],
-    }
-    _sessions[session["session_id"]] = session
-    return session
-
-@router.post("/{profile_id}/start")
-async def start_session(profile_id: str, owner=Depends(get_current_owner)):
-    p = profile_service.get_profile(profile_id)
-    if not p:
-        raise HTTPException(status_code=404, detail="Profile not found")
-
+def _start_runtime_session(profile_id: str) -> dict:
+    """A real Communication runtime session. Nothing about it is simulated: status, transcript and results
+    come only from what the runtime returns."""
     try:
         runtime = vault_client.call("/sessions", {})
     except HTTPException as error:
@@ -67,11 +37,11 @@ async def start_session(profile_id: str, owner=Depends(get_current_owner)):
         "profile_id": profile_id,
         "status": "listening",
         "started_at": datetime.utcnow().isoformat(),
-        "microphone_allowed": False,
-        "speaker_active": False,
         "runtime": "orbot.communication",
+        "learning": runtime.get("learning"),
         "execution_authority": False,
         "transcript": [],
+        "capabilities": [],
         "events": [{"event": "real_communication_session_started", "at": datetime.utcnow().isoformat()}],
     }
     if not session["session_id"]:
@@ -79,42 +49,36 @@ async def start_session(profile_id: str, owner=Depends(get_current_owner)):
     _sessions[session["session_id"]] = session
     return session
 
+
+@router.post("/{profile_id}/start")
+async def start_session(profile_id: str, owner=Depends(get_current_owner)):
+    p = profile_service.get_profile(profile_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="Profile not found")
+
+    return _start_runtime_session(profile_id)
+
 @router.post("/{session_id}/control")
 async def control_session(session_id: str, control: LiveTestControl, owner=Depends(get_current_owner)):
     session = _sessions.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-
-    if control.action == "stop":
-        session["status"] = "idle"
-        session["speaker_active"] = False
-        session["microphone_allowed"] = False
-        session["events"].append({"event": "stopped", "at": datetime.utcnow().isoformat()})
-
-    elif control.action == "mute":
-        session["muted"] = True
-        session["speaker_active"] = False
-
-    elif control.action == "unmute":
-        session["muted"] = False
-        session["speaker_active"] = True
-
-    elif control.action == "reset":
-        profile_id = session["profile_id"]
+    if control.action in ("stop", "reset"):
+        try:
+            review = vault_client.call("/sessions/end", {"session_id": session_id})
+        except HTTPException as error:
+            raise HTTPException(status_code=503, detail=f"Orbot Communication could not end the session: {error.detail}") from error
+        session["status"] = "ended"
+        session["events"].append({"event": "real_communication_session_ended", "at": datetime.utcnow().isoformat(),
+                                  "close_review": review.get("close_review")})
         _sessions.pop(session_id, None)
-        return _create_session(profile_id)
-
-    elif control.action == "reload_site_world":
-        session["events"].append({"event": "site_world_reloaded", "at": datetime.utcnow().isoformat()})
-        session["current_stage"] = "crawl"
-        session["allowed_actions"] = ["site_world", "page_capsule", "ask_question", "clarify"]
-
-    elif control.action == "set_route":
-        if control.route:
-            session["route"] = control.route
-            session["events"].append({"event": "route_changed", "route": control.route, "at": datetime.utcnow().isoformat()})
-
-    return session
+        if control.action == "reset":
+            return _start_runtime_session(session["profile_id"])
+        return session
+    if control.action in ("mute", "unmute"):
+        raise HTTPException(status_code=409, detail="Microphone and speaker are controlled by the operator voice controls "
+                                                    "(Mute mic, Pause voice); this page does not simulate them")
+    raise HTTPException(status_code=409, detail="Site World routes belong to Website ORBS and are not available in Desktop ORBS")
 
 @router.post("/{session_id}/speak")
 async def visitor_speak(session_id: str, req: VisitorSpeechRequest, owner=Depends(get_current_owner)):
@@ -140,6 +104,7 @@ async def visitor_speak(session_id: str, req: VisitorSpeechRequest, owner=Depend
         {"speaker": "cali", "text": result.get("text", ""), "timestamp": datetime.utcnow().isoformat(),
          "speech_error": result.get("speech_error")},
     ])
+    session["capabilities"] = result.get("capabilities") or []
     session["last_response"] = {
         "text": result.get("text", ""),
         "audio_wav": result.get("audio_wav"),

@@ -2,15 +2,22 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Cable, CircleCheck, CircleOff, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { tools } from '../services/api';
 
-const statusStyle = {
-  available: { color: '#86efac', background: 'rgba(34, 197, 94, .14)' },
-  unverified: { color: '#facc15', background: 'rgba(245, 158, 11, .14)' },
-  not_wired: { color: '#cbd5e1', background: 'rgba(148, 163, 184, .14)' },
+const GOOD = { color: '#86efac', background: 'rgba(34, 197, 94, .14)' };
+const WAIT = { color: '#facc15', background: 'rgba(245, 158, 11, .14)' };
+const BAD = { color: '#fca5a5', background: 'rgba(239, 68, 68, .14)' };
+const IDLE = { color: '#cbd5e1', background: 'rgba(148, 163, 184, .14)' };
+// Connection states as CALI's runtime measured them for the profile it enforces.
+const CONNECTION = {
+  ready: ['Ready', GOOD], executing: ['Executing', GOOD], reachable: ['Reachable', GOOD],
+  connecting: ['Connecting…', WAIT], configured: ['Configured · off', IDLE], status_only: ['Status only', IDLE],
+  unavailable: ['Unavailable', BAD], rejected: ['Rejected', BAD], failed: ['Failed', BAD],
 };
 
-function statusText(tool) {
-  if (!tool.wired) return 'Not wired';
-  return tool.runtime_status === 'available' ? 'Wired · available' : 'Wired · unverified';
+function connection(tool) {
+  if (!tool.wired && tool.source !== 'live_runtime') return ['Not wired', IDLE, tool.connection?.reason];
+  const state = tool.connection?.state || (tool.wired ? 'configured' : 'unavailable');
+  const [label, style] = CONNECTION[state] || [state, IDLE];
+  return [label, style, tool.connection?.reason || tool.connection?.detail || tool.readiness?.detail];
 }
 export default function ToolsPermissions({ profileId }) {
   const [inventory, setInventory] = useState({ tools: [], runtime_connected: false, runtime_error: '' });
@@ -67,6 +74,7 @@ export default function ToolsPermissions({ profileId }) {
       </div>
 
       {error && <p role="alert" className="text-danger" style={{ marginBottom: 12 }}>{error}</p>}
+      {profileId && !loading && inventory.runtime_connected && !inventory.enforced && <div className="card" style={{ borderColor: 'var(--color-warning)', marginBottom: 16 }}><div className="text-warning text-sm">This profile is not the one CALI's runtime is enforcing{inventory.enforced_profile_id ? ` (in force: ${inventory.enforced_profile_id})` : ''}.</div><div className="text-xs text-muted" style={{ marginTop: 5 }}>Switches here are saved to this profile only; connection states shown are for the profile in force.</div></div>}
       {inventory.runtime_error && <div className="card" style={{ borderColor: 'var(--color-warning)', marginBottom: 16 }}><div className="flex items-center gap-2 text-warning"><CircleOff size={15} /> Live runtime registry unavailable</div><div className="text-xs text-muted" style={{ marginTop: 5 }}>{inventory.runtime_error}</div><div className="text-xs text-muted" style={{ marginTop: 5 }}>Wired status is limited to the last successful read; not-wired entries are not executable.</div></div>}
       {!profileId ? <p>Select a profile in Overview to view its tool settings.</p> : loading ? <p>Loading capability inventory…</p> : null}
       {!loading && !inventory.tools.length && <div className="card">No capability records were returned. The panel cannot infer tools from profile settings alone.</div>}
@@ -76,18 +84,18 @@ export default function ToolsPermissions({ profileId }) {
           <div className="flex items-center justify-between" style={{ marginBottom: 12 }}><div className="card-title">{category}</div><span className="text-xs text-muted">{categoryTools.length} tool{categoryTools.length === 1 ? '' : 's'}</span></div>
           <div className="flex flex-col gap-2">
             {categoryTools.map(tool => {
-              const color = statusStyle[tool.runtime_status] || statusStyle.not_wired;
+              const [label, color, why] = connection(tool);
               return <div key={tool.id} className="flex items-center gap-3 p-3 rounded-md" style={{ background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-subtle)' }}>
-                <button type="button" className={`toggle ${tool.enabled ? 'active' : ''}`} role="switch" aria-checked={Boolean(tool.enabled)} aria-label={`Turn ${tool.name} ${tool.enabled ? 'off' : 'on'}`} onClick={() => void toggleTool(tool.id)} disabled={saving === tool.id} style={{ flexShrink: 0 }} />
+                {tool.requestable === false ? <span className="text-xs text-muted" style={{ width: 36, flexShrink: 0 }}>status</span> : <button type="button" className={`toggle ${tool.enabled ? 'active' : ''}`} role="switch" aria-checked={Boolean(tool.enabled)} aria-label={`Turn ${tool.name} ${tool.enabled ? 'off' : 'on'}`} onClick={() => void toggleTool(tool.id)} disabled={saving === tool.id} style={{ flexShrink: 0 }} />}
                 <div style={{ flex: 1, minWidth: 0 }}><div className="flex items-center gap-2"><div className="text-sm font-medium">{tool.name}</div>{tool.category?.toLowerCase() === 'google' && <span className="text-xs text-muted">Google</span>}</div><div className="text-xs text-muted">{tool.description}</div><div className="text-xs text-muted" style={{ marginTop: 4 }}>ID: {tool.id}</div></div>
-                <div style={{ display: 'grid', gap: 5, justifyItems: 'end' }}><span className="badge" style={{ color: color.color, background: color.background }}>{tool.wired ? <Cable size={11} /> : <CircleOff size={11} />} {statusText(tool)}</span>{tool.requires_approval ? <span className="badge badge-warning"><ShieldAlert size={10} /> Approval required</span> : <span className="badge badge-healthy"><ShieldCheck size={10} /> No profile approval flag</span>}</div>
+                <div style={{ display: 'grid', gap: 5, justifyItems: 'end' }}><span className="badge" title={why || ''} style={{ color: color.color, background: color.background }}>{tool.wired ? <Cable size={11} /> : <CircleOff size={11} />} {label}{tool.executing ? ` (${tool.executing})` : ''}</span>{why && <span className="text-xs text-muted" style={{ maxWidth: 260, textAlign: 'right' }}>{why}</span>}{tool.requires_approval ? <span className="badge badge-warning"><ShieldAlert size={10} /> Approval required</span> : <span className="badge badge-healthy"><ShieldCheck size={10} /> No profile approval flag</span>}</div>
               </div>;
             })}
           </div>
         </div>)}
       </div>
 
-      <div className="card" style={{ marginTop: 16 }}><div className="card-title flex items-center gap-2"><CircleCheck size={16} /> What these switches mean</div><p className="text-xs text-muted" style={{ marginTop: 8 }}>ON/OFF is the saved profile preference. Wired/Not wired is the independently measured runtime connection. A Google tool can be switched ON as a profile preference while remaining Not wired until an authenticated Google connector is registered. Neither state grants an execution permit.</p></div>
+      <div className="card" style={{ marginTop: 16 }}><div className="card-title flex items-center gap-2"><CircleCheck size={16} /> What these switches mean</div><p className="text-xs text-muted" style={{ marginTop: 8 }}>ON/OFF is the saved profile setting, the same one Diagnostics' live test switches change; CALI's runtime applies it immediately, without a restart. The badge is the connection CALI's runtime measured: Configured (off), Connecting, Reachable, Ready, Executing, Unavailable, Rejected or Failed. A Google tool can be switched ON as a profile preference while remaining Not wired until an authenticated Google connector is registered. Neither state grants an execution permit.</p></div>
     </div>
   );
 }

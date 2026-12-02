@@ -1,15 +1,18 @@
-from app.services.vault_client import vault_client
-"""Statistics panel"""
-import json
-import os
-from typing import List
-from datetime import datetime, timedelta
+"""Statistics panel: measured values only.
+
+Every number comes from what CALI's runtimes observed (latencies, turns, playback outcomes, capability
+outcomes, governance decisions, the evidence journal). A statistic with no measurement is reported as
+unknown, never as zero. Nothing here is seeded or simulated.
+"""
+from typing import Optional
+
 from fastapi import APIRouter, Depends, Header, HTTPException
-from app.models import StatisticsSnapshot
-from app.core.config import settings
+
 from app.core.security import decode_token
+from app.services.vault_client import vault_client
 
 router = APIRouter(prefix="/statistics", tags=["Statistics"])
+
 
 def get_current_owner(authorization: str = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
@@ -20,20 +23,12 @@ def get_current_owner(authorization: str = Header(None)):
         raise HTTPException(status_code=401, detail="Invalid token")
     return payload
 
-def _load_stats() -> List[dict]:
-    return vault_client.read("statistics", [])
 
-@router.get("", response_model=List[StatisticsSnapshot])
-async def list_statistics(profile_id: str = None, owner=Depends(get_current_owner)):
-    data = _load_stats()
-    if profile_id:
-        data = [d for d in data if d.get("profile_id") == profile_id]
-    return [StatisticsSnapshot(**d) for d in data]
-
-@router.get("/latest")
-async def latest_statistics(profile_id: str = "seed", owner=Depends(get_current_owner)):
-    data = _load_stats()
-    filtered = [d for d in data if d.get("profile_id") == profile_id]
-    if not filtered:
-        return {}
-    return StatisticsSnapshot(**filtered[-1])
+@router.get("")
+def measured_statistics(days: Optional[int] = None, owner=Depends(get_current_owner)):
+    if days is not None and not 1 <= days <= 3650:
+        raise HTTPException(422, "days must be 1 to 3650")
+    try:
+        return vault_client.call(f"/statistics{f'?days={days}' if days else ''}")
+    except HTTPException as error:
+        raise HTTPException(503, f"CALI's runtime is unavailable, so no statistics can be measured: {error.detail}") from error

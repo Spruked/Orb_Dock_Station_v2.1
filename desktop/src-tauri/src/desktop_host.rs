@@ -82,7 +82,8 @@ async fn voice_status() -> Result<serde_json::Value,String> {
 }
 #[tauri::command]
 async fn voice_control(app:tauri::AppHandle, action:String)->Result<String,String> {
-    if !matches!(action.as_str(),"start"|"pause"|"cancel"|"refresh_devices") {return Err("Unknown voice control".into());}
+    // mute/unmute: operator microphone mute. She stops hearing; she still speaks and texts.
+    if !matches!(action.as_str(),"start"|"pause"|"cancel"|"refresh_devices"|"mute"|"unmute") {return Err("Unknown voice control".into());}
     tauri::async_runtime::spawn_blocking(move ||peer(&format!("/voice/{action}"),true,&app.state::<Lifecycle>())).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
@@ -107,6 +108,38 @@ async fn set_microphone(app:tauri::AppHandle, device_id:String, label:String)->R
             .json(&serde_json::json!({"device_id":device_id,"label":label})).send().and_then(|r|r.error_for_status()).map(|_|()).map_err(|e|e.to_string())
     }).await.map_err(|e|e.to_string())?
 }
+// The detachable conversation: the same diagnostic chat session in its own native window that can be
+// moved, resized, kept on top of other windows, and reattached to the Diagnostics page.
+const CONVERSATION:&str="conversation";
+#[tauri::command]
+async fn detach_conversation(app:tauri::AppHandle, session_id:String)->Result<(),String> {
+    if !session_id.chars().all(|c|c.is_ascii_alphanumeric()||c=='-'||c=='_') || session_id.is_empty() || session_id.len()>100 {
+        return Err("Invalid conversation session".into());
+    }
+    if let Some(window)=app.get_webview_window(CONVERSATION) {
+        window.show().and_then(|_|window.set_focus()).map_err(|e|e.to_string())?;
+        return Ok(());
+    }
+    let url=format!("index.html?view=conversation&session={session_id}");
+    tauri::WebviewWindowBuilder::new(&app,CONVERSATION,tauri::WebviewUrl::App(url.into()))
+        .title("CALI conversation").inner_size(560.0,780.0).min_inner_size(380.0,420.0)
+        .resizable(true).always_on_top(true).decorations(true)
+        .build().map(|_|()).map_err(|e|e.to_string())
+}
+#[tauri::command]
+fn conversation_detached(app:tauri::AppHandle)->bool {app.get_webview_window(CONVERSATION).is_some()}
+#[tauri::command]
+fn conversation_always_on_top(app:tauri::AppHandle, on_top:bool)->Result<(),String> {
+    app.get_webview_window(CONVERSATION).ok_or("The conversation is not detached".to_string())?
+        .set_always_on_top(on_top).map_err(|e|e.to_string())
+}
+#[tauri::command]
+fn reattach_conversation(app:tauri::AppHandle)->Result<(),String> {
+    if let Some(window)=app.get_webview_window(CONVERSATION) {window.destroy().map_err(|e|e.to_string())?;}
+    app.emit("dock:conversation-reattached",()).map_err(|e|e.to_string())?;
+    if let Some(station)=app.get_webview_window("station") {let _=station.show();let _=station.set_focus();}
+    Ok(())
+}
 #[tauri::command]
 fn startup_status(app:tauri::AppHandle)->serde_json::Value {app.state::<Lifecycle>().status()}
 #[tauri::command]
@@ -117,7 +150,7 @@ pub fn run(_role:Role) {
     let launch_id=format!("{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos());
     let report=root.join(".local").join(format!("lifecycle-{launch_id}.json"));
     tauri::Builder::default().manage(Lifecycle{launch_id:launch_id.clone(),root,report,child:Mutex::new(None)})
-        .invoke_handler(tauri::generate_handler![peer_status,dock_orbot,undock_orbot,startup_status,retry_startup,voice_status,voice_control,presentation_control,set_microphone])
+        .invoke_handler(tauri::generate_handler![peer_status,dock_orbot,undock_orbot,startup_status,retry_startup,voice_status,voice_control,presentation_control,set_microphone,detach_conversation,conversation_detached,conversation_always_on_top,reattach_conversation])
         .setup(move |app| {
             let show=MenuItem::with_id(app,"show","Show Dock Station",true,None::<&str>)?;
             let release_item=MenuItem::with_id(app,"release","Launch Orbot",true,None::<&str>)?;
@@ -187,6 +220,11 @@ pub fn run(_role:Role) {
             }
             Ok(())
         })
-        .on_window_event(|window,event|if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();let _=window.hide();})
+        .on_window_event(|window,event|if let tauri::WindowEvent::CloseRequested{api,..}=event{
+            if window.label()==CONVERSATION {
+                // Closing the detached conversation reattaches it; the session continues on the Diagnostics page.
+                let _=window.app_handle().emit("dock:conversation-reattached",());
+            } else {api.prevent_close();let _=window.hide();}
+        })
         .run(tauri::generate_context!()).expect("Unable to run Dock Station");
 }

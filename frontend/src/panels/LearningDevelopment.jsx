@@ -1,3 +1,4 @@
+import SeedImport from '../components/SeedImport';
 import React, { useEffect, useMemo, useState } from 'react';
 import { learning } from '../services/api';
 import {
@@ -402,6 +403,8 @@ export default function LearningDevelopment() {
         <div className="flex flex-col gap-2">{events?.events?.length ? events.events.map(event => <EventRow key={event.event_id} event={event} />) : <div className="text-secondary">No persistent learning events match the current filters.</div>}</div>
         <div className="flex justify-between items-center text-xs text-muted" style={{ marginTop: 14 }}><span>{value(events?.total, 0)} persistent events</span><div className="flex gap-2"><button className="btn btn-ghost" disabled={page <= 1} onClick={() => void load(page - 1)}>Previous</button><span>Page {page} of {totalPages}</span><button className="btn btn-ghost" disabled={page >= totalPages} onClick={() => void load(page + 1)}>Next</button></div></div>
       </div>
+
+      <SeedImport />
 
       <div className="card">
         <div className="card-title" style={{ marginBottom: 12 }}>Retention and cognition application</div>

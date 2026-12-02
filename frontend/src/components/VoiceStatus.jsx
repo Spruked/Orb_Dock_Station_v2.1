@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import OperatorVoiceControls from './OperatorVoiceControls';
 
 export default function VoiceStatus({docked}) {
   const [metrics,setMetrics]=useState({}), [error,setError]=useState(''), [pending,setPending]=useState(false);
@@ -35,11 +36,7 @@ export default function VoiceStatus({docked}) {
     <button className="btn btn-ghost" disabled={pending} onClick={()=>control('refresh_devices')}>Refresh microphones</button>
     {issue && <p role="alert" className="text-warning">{issue}</p>}
     {error && <p role="alert" className="text-danger">{error}</p>}
-    <div className="flex gap-3" style={{marginTop:12}}>
-      <button className="btn btn-secondary" disabled={!isTauri() || pending} onClick={()=>control('start')}>Start listening</button>
-      <button className="btn btn-secondary" disabled={!isTauri() || pending} onClick={()=>control('pause')}>Pause voice</button>
-      <button className="btn btn-secondary" disabled={!isTauri() || pending} onClick={()=>control('cancel')}>Cancel reply</button>
-    </div>
-    <p className="text-xs text-muted" style={{marginTop:10}}>Speak while docked or operational, then pause. Speak or click to interrupt playback. Docking preserves voice and session. Pause voice or Cancel reply are explicit controls. WebView playback events do not prove physical speaker output.</p>
+    <div style={{marginTop:12}}><OperatorVoiceControls /></div>
+    <p className="text-xs text-muted" style={{marginTop:10}}>She talks and texts docked or released; replies typed in Diagnostics are spoken here too. Mute mic stops her hearing (read-aloud, side conversation) without silencing her. Pause voice and Cancel reply are your controls; speaking to her also interrupts playback. WebView playback events do not prove physical speaker output.</p>
   </section>;
 }

@@ -35,6 +35,7 @@ import uvicorn  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from runtime.communication import service  # noqa: E402
+from runtime.communication import memory as runtime_memory  # noqa: E402
 from runtime.communication.tests.skg_isolation import isolate_skg, restore_skg  # noqa: E402
 from runtime.learning_runtime import learning_runtime  # noqa: E402
 
@@ -69,7 +70,8 @@ def setUpModule():
         time.sleep(0.05)
     _original.update(endpoint=vault_client.endpoint, token_path=vault_client.token_path)
     vault_client.endpoint = f"http://127.0.0.1:{port}"
-    vault_client.token_path = Path(os.environ["ORBOT_VAULT_TOKEN_FILE"])
+    # The credential the runtime actually issues (fixed when its memory module was first imported).
+    vault_client.token_path = Path(runtime_memory.token_path)
     service.dock_token()                             # the runtime issues the shared Dock token, as at startup
 
 
@@ -175,9 +177,10 @@ class LearningDevelopmentIntegration(unittest.TestCase):
     def test_6_owner_sign_in_is_required_on_every_learning_route(self):
         # Enumerated from the OpenAPI schema, which lists included routers in every FastAPI version.
         paths = {p: ops for p, ops in dock_app.openapi()["paths"].items() if p.startswith("/learning")}
-        self.assertEqual(sum(len(ops) for ops in paths.values()), 12)
+        # 12 learning routes plus the 5 seed-file routes (stage, list, read, authorize, reject).
+        self.assertEqual(sum(len(ops) for ops in paths.values()), 17)
         for template, operations in paths.items():
-            path = template.replace("{item_id}", "dev:000000000000000000000000")
+            path = template.replace("{item_id}", "dev:000000000000000000000000").replace("{import_id}", "seed-0000")
             for method in sorted(m.upper() for m in operations):
                 with self.subTest(method=method, path=template):
                     response = self.client.request(method, path, params={"query": "x"},
@@ -215,6 +218,26 @@ class LearningDevelopmentIntegration(unittest.TestCase):
                 self.assertNotEqual(path, live_skg)
                 self.assertFalse(path.is_relative_to(live_vault), f"{name} at {path}")
         self.assertTrue(learning_router.RUNTIME_TIMEOUT_S > 0)
+
+
+    def test_9_a_seed_file_is_staged_reviewed_and_learned_only_when_authorized(self):
+        import base64
+        text = "# Facts\nThe Dock Station is the Desktop ORBS dock.\n\n# Goals\nFinish live validation."
+        staged = self.post("/learning/seed", {"filename": "seed-notes.md", "source": "integration test",
+                                              "content_base64": base64.b64encode(text.encode()).decode()})
+        self.assertEqual(staged.status_code, 200, staged.text)
+        record = staged.json()
+        self.assertEqual((record["status"], record["surface"]), ("staged", "desktop"))
+        self.assertTrue(record["aims_entry_id"])
+        refused = self.post(f"/learning/seed/{record['import_id']}/authorize", {"decisions": [], "confirm": False})
+        self.assertEqual(refused.status_code, 422)
+        done = self.post(f"/learning/seed/{record['import_id']}/authorize",
+                         {"decisions": [{"index": 1, "include": False}], "confirm": True})
+        self.assertEqual(done.status_code, 200, done.text)
+        learned = [item for item in done.json()["items"] if item["evidence_id"]]
+        self.assertEqual(len(learned), 1)
+        listed = self.get("/learning/seed").json()
+        self.assertIn(record["import_id"], [item["import_id"] for item in listed["imports"]])
 
 
 if __name__ == "__main__":

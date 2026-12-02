@@ -196,8 +196,7 @@ async def test_interruption(profile_id: str, owner=Depends(get_current_owner)):
     p = profile_service.get_profile(profile_id)
     if not p:
         raise HTTPException(status_code=404, detail="Profile not found")
-    return TryItLiveResult(
-        test_type="interruption",
-        passed=p.speech.allow_interruption,
-        notes=f"Interruption {'enabled' if p.speech.allow_interruption else 'disabled'} at sensitivity {p.speech.interruption_sensitivity}",
-    )
+    # A saved setting is not a test result. Interruption is exercised live (speak over her while she talks)
+    # and measured: the Orb reports each capture's overlap and margin over her own voice.
+    raise HTTPException(status_code=409, detail="No automated interruption test exists. Speak over CALI while she "
+                                                "talks; Diagnostics shows the echo decision and Statistics the outcome.")

@@ -152,28 +152,6 @@ class DeploymentTarget(BaseModel):
     published_profile_id: Optional[str] = None
     active: bool = True
 
-class LiveTestSession(BaseModel):
-    session_id: str
-    profile_id: str
-    url: str = "http://localhost:3000"
-    route: str = "/"
-    status: Literal["idle", "listening", "thinking", "speaking", "error"] = "idle"
-    started_at: datetime = Field(default_factory=datetime.utcnow)
-    microphone_allowed: bool = False
-    speaker_active: bool = False
-    muted: bool = False
-    mobile_simulation: bool = False
-    current_stage: str = "preflight"
-    detected_intent: Optional[str] = None
-    confidence: float = 0.0
-    latency_ms: int = 0
-    active_lane: str = ""
-    pointer_target: Optional[Dict[str, Any]] = None
-    transcript: List[Dict[str, Any]] = []
-    allowed_actions: List[str] = []
-    tool_calls: List[Dict[str, Any]] = []
-    events: List[Dict[str, Any]] = []
-
 class LiveTestControl(BaseModel):
     action: Literal["start", "stop", "mute", "unmute", "reset", "reload_site_world", "set_route"]
     route: Optional[str] = None
@@ -235,7 +213,7 @@ class HealthReport(BaseModel):
 class ConversationSession(BaseModel):
     session_id: str
     profile_id: str
-    started_at: datetime
+    started_at: Optional[datetime] = None   # None when the runtime did not record it
     ended_at: Optional[datetime] = None
     transcript: List[Dict[str, Any]] = []
     turns: List[Dict[str, Any]] = []
@@ -247,26 +225,6 @@ class ConversationSession(BaseModel):
     actions_requested: int = 0
     actions_approved: int = 0
     actions_verified: int = 0
-
-class StatisticsSnapshot(BaseModel):
-    profile_id: str
-    period_start: datetime
-    period_end: datetime
-    conversations_total: int = 0
-    avg_time_to_first_word_ms: Optional[float] = None
-    avg_speech_recognition_ms: Optional[float] = None
-    avg_llm_response_ms: Optional[float] = None
-    avg_tts_generation_ms: Optional[float] = None
-    cache_hit_percent: float = 0.0
-    interrupted_responses: int = 0
-    failed_mic_permissions: int = 0
-    pointer_success_rate: float = 0.0
-    guided_journeys_completed: int = 0
-    actions_requested: int = 0
-    actions_approved: int = 0
-    actions_verified: int = 0
-    visitor_abandonment_stage: Optional[str] = None
-    local_vs_api_cost_ratio: float = 1.0
 
 class DiagnosticEntry(BaseModel):
     id: str
