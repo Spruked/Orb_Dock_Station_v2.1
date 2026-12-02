@@ -49,7 +49,7 @@ function Login({ onLogin }) {
 
 export default function App() {
   const [user, setUser] = useState(null);
-  const [activePanel, setActivePanel] = useState('docking');
+  const [activePanel, setActivePanel] = useState(() => window.location.hash === '#diagnostics' ? 'diagnostics' : 'docking');
   const [profileId, setProfileId] = useState(null);
   const [connectionState, setConnectionState] = useState('offline');
 

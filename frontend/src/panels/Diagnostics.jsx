@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { diagnostics } from '../services/api';
 import OperatorVoiceControls from '../components/OperatorVoiceControls';
 import LiveTestControls from '../components/LiveTestControls';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 
 const LIVE_POLL_MS = 1500;
 // What happened to the spoken side of a reply, as the runtime recorded it.
@@ -225,6 +226,11 @@ export default function Diagnostics() {
     try { await writeClipboard(text); }
     catch (reason) { setChatError(String(reason)); }
   }
+  async function detachedWindow(action) {
+    if (!isTauri()) { setChatError('Detached Diagnostics is available in the Dock Station desktop app.'); return; }
+    try { await invoke('diagnostics_window', { action }); }
+    catch (reason) { setChatError(String(reason)); }
+  }
   return <div className="p-6 diagnostics-workspace" style={{ width: '100%', maxWidth: 'none', boxSizing: 'border-box' }}>
     <h1>Diagnostics</h1><p className="text-secondary">Measured evidence and explicit unknowns. Refreshes every five seconds.</p>
     <LiveTestControls />
@@ -265,6 +271,10 @@ export default function Diagnostics() {
           </select>
         <button className="btn btn-ghost" type="button" aria-expanded={!chatCollapsed} onClick={() => setChatCollapsed(value => !value)}>{chatCollapsed ? 'Expand' : 'Collapse'}</button>
         <button className="btn btn-ghost" type="button" onClick={() => void copyBrief()} disabled={!chatMessages.length}>Export / copy brief</button>
+        <button className="btn btn-ghost" type="button" onClick={() => void detachedWindow('open')}>Detach</button>
+        <button className="btn btn-ghost" type="button" onClick={() => void detachedWindow('top')}>Always on top</button>
+        <button className="btn btn-ghost" type="button" onClick={() => void detachedWindow('reposition')}>Reposition</button>
+        <button className="btn btn-ghost" type="button" onClick={() => void detachedWindow('close')}>Reattach</button>
         </div>
       </div>
       {!chatCollapsed && <>

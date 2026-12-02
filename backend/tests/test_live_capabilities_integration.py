@@ -117,7 +117,7 @@ class LiveCapabilityControlsTests(unittest.TestCase):
                          "interaction.scroll", "interaction.enter_text", "presence.move", "memory.recall",
                          "communication.voice"):
             self.assertIn(expected, ids)
-        self.assertFalse(ids["perception.read_screen"]["wired"])
+        self.assertTrue(ids["perception.read_screen"]["wired"])
         self.assertTrue(body["governance"]["permit_authority_ready"])
         self.assertEqual(body["governance"]["policy"]["authority"], "guidance")
 

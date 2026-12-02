@@ -1,5 +1,5 @@
 use std::{path::PathBuf, process::{Child,Command}, sync::Mutex, time::{Duration,SystemTime,UNIX_EPOCH}};
-use tauri::{Emitter,Manager,menu::{Menu,MenuItem},tray::TrayIconBuilder};
+use tauri::{Emitter,Manager,WebviewUrl,WebviewWindowBuilder,LogicalPosition,LogicalSize,Position,Size,menu::{Menu,MenuItem},tray::TrayIconBuilder};
 #[cfg(windows)] use std::os::windows::process::CommandExt;
 
 pub enum Role { Station }
@@ -109,6 +109,35 @@ async fn set_microphone(app:tauri::AppHandle, device_id:String, label:String)->R
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
+async fn diagnostics_window(app:tauri::AppHandle, action:String)->Result<(),String> {
+    let app=app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let existing=app.get_webview_window("diagnostics");
+        if action=="open" {
+            if let Some(window)=existing { window.show().map_err(|e|e.to_string())?; window.set_focus().map_err(|e|e.to_string())?; return Ok(()); }
+            WebviewWindowBuilder::new(&app,"diagnostics",WebviewUrl::App("index.html#diagnostics".into()))
+                .title("CALI Diagnostics")
+                .inner_size(1050.0,760.0)
+                .min_inner_size(720.0,520.0)
+                .resizable(true)
+                .always_on_top(false)
+                .build().map(|_|()).map_err(|e|e.to_string())
+        } else if action=="close" {
+            if let Some(window)=existing { window.close().map_err(|e|e.to_string())?; }
+            Ok(())
+        } else {
+            let window=existing.ok_or("Detached Diagnostics window is not open")?;
+            match action.as_str() {
+                "top"=>window.set_always_on_top(true).map_err(|e|e.to_string()),
+                "normal"=>window.set_always_on_top(false).map_err(|e|e.to_string()),
+                "resize"=>window.set_size(Size::Logical(LogicalSize::new(1250.0,860.0))).map_err(|e|e.to_string()),
+                "reposition"=>window.set_position(Position::Logical(LogicalPosition::new(80.0,80.0))).map_err(|e|e.to_string()),
+                _=>Err("Unknown Diagnostics window action".into()),
+            }
+        }
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
 fn startup_status(app:tauri::AppHandle)->serde_json::Value {app.state::<Lifecycle>().status()}
 #[tauri::command]
 fn retry_startup(app:tauri::AppHandle)->Result<(),String> {app.state::<Lifecycle>().start()}
@@ -118,7 +147,7 @@ pub fn run(_role:Role) {
     let launch_id=format!("{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos());
     let report=root.join(".local").join(format!("lifecycle-{launch_id}.json"));
     tauri::Builder::default().manage(Lifecycle{launch_id:launch_id.clone(),root,report,child:Mutex::new(None)})
-        .invoke_handler(tauri::generate_handler![peer_status,dock_orbot,undock_orbot,startup_status,retry_startup,voice_status,voice_control,presentation_control,set_microphone])
+        .invoke_handler(tauri::generate_handler![peer_status,dock_orbot,undock_orbot,startup_status,retry_startup,voice_status,voice_control,presentation_control,set_microphone,diagnostics_window])
         .setup(move |app| {
             let show=MenuItem::with_id(app,"show","Show Dock Station",true,None::<&str>)?;
             let release_item=MenuItem::with_id(app,"release","Launch Orbot",true,None::<&str>)?;
